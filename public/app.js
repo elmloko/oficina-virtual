@@ -1276,6 +1276,19 @@ function setupForms() {
   }
   $('#new-btn').onclick = () => { refreshModels(); openTaskDialog((f) => { syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
   $('#obj-btn').onclick = () => openObjDialog();
+  // pantalla completa de toda la oficina; el estado se sincroniza también si se sale con Esc
+  const fsBtn = $('#fs-btn');
+  if (!document.fullscreenEnabled) fsBtn.hidden = true;
+  fsBtn.onclick = () => {
+    const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    p.catch(() => toast('El navegador no permitió la pantalla completa', true));
+  };
+  document.addEventListener('fullscreenchange', () => {
+    const on = !!document.fullscreenElement;
+    fsBtn.setAttribute('aria-pressed', String(on));
+    fsBtn.setAttribute('aria-label', on ? 'Salir de pantalla completa' : 'Pantalla completa');
+    fsBtn.title = on ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa (F11 o Esc para salir)';
+  });
   $('#new-routine').onclick = () => openRoutineDialog(syncTpl);
   setupSystem();
   $('#d-close').onclick = () => { state.open = null; $('#drawer').hidden = true; };
