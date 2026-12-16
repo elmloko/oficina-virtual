@@ -1,5 +1,7 @@
 // UI sin build. Todo texto de usuario entra por textContent (nunca innerHTML).
 import { createOffice, drawSkinPreview } from './office.js';
+import { getLeaderSprite } from './leader-sprites.js';
+import { createSupersUi } from './supers-ui.js';
 import { SKIN_LIST, AUTO, skinById, resolveSkin, deptView } from './skins.js';
 import { DEPARTMENTS } from './office-layout.js';
 import { attentionItems, transition, KIND_LABEL } from './attention.js';
@@ -445,7 +447,7 @@ function card(t) {
   const kids = t.kind === 'objective' ? children(t.id) : [];
   const c = el('article', { className: `card ${t.status}`, draggable: true, tabIndex: 0 });
   const meta = el('div', { className: 'm' },
-    el('span', { textContent: t.kind === 'objective' ? '★ objetivo' : `🤖 ${t.agent}` }),
+    el('span', { textContent: t.kind === 'objective' ? (t.orch ? `★ objetivo · ${coordName(t)}` : '★ objetivo') : `🤖 ${t.agent}` }),
     el('span', { textContent: t.project ? `📁 ${t.project}` : 'sin proyecto' }),
     el('span', { className: 'tag', textContent: t.used_model ? `${t.engine} · ${t.used_model}` : t.engine }),
   );
@@ -508,7 +510,7 @@ function drawer(t) {
   $('#d-title').textContent = `#${t.id} ${t.title}`;
   const deps = t.depends_on?.length ? ` · depende de ${t.depends_on.map((d) => '#' + d).join(', ')}` : '';
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
-  $('#d-meta').textContent = `${t.kind === 'objective' ? 'coordinador' : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
+  $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
   renderResult($('#d-result'), t.result);
   $('#d-instr').replaceChildren(...instructionBlocks(t));
   const act = $('#d-actions');
@@ -1215,7 +1217,7 @@ function setupForms() {
   $('#new-run').addEventListener('click', () => { $('#new-form').dataset.run = '1'; });
   $('#new-save').addEventListener('click', () => { delete $('#new-form').dataset.run; });
   openObjDialog = wireDialog('#obj-dialog', '#obj-form', async (f) => {
-    const o = await post('/api/objectives', Object.fromEntries(new FormData(f)));
+    const o = await post('/api/objectives', { ...Object.fromEntries(new FormData(f)), autorun: f.elements.autorun.checked, skin: currentSkinId() });
     await post(`/api/tasks/${o.id}/run`).catch((e) => toast(e.message));
     openDrawer(o.id);
   });
@@ -2197,9 +2199,90 @@ function setupAgentsIO() {
   });
 }
 
+// ---------- orquestación: individual · sincronizada (líder del mapa) · personalizada (super agentes) ----------
+const orch = { data: null, error: null };
+const currentSkinId = () => appliedSkin?.id ?? 'clasico';
+const apiPut = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body) });
+/** Quién coordina un objetivo: el líder del mapa en modo sincronizada; si no, «coordinador». */
+const coordName = (t) => (typeof t.orch === 'string' && t.orch.startsWith('synced:') ? (orch.data?.leaders.find((l) => l.id === t.orch.slice(7))?.name ?? 'líder') : 'coordinador');
+
+async function loadOrch() {
+  try {
+    orch.data = await api(`/api/orchestration?skin=${encodeURIComponent(currentSkinId())}`);
+    orch.error = null;
+  } catch (e) {
+    orch.error = e.status === 404 ? 'El servidor de la oficina es anterior a este cambio. Reinícialo (detener-oficina.cmd y luego iniciar-oficina.cmd) y recarga con Ctrl+F5.' : `No se pudo cargar la orquestación: ${e.message}`;
+  }
+  renderOrch();
+}
+
+const currentLeader = () => orch.data?.leaders.find((l) => l.id === currentSkinId()) ?? orch.data?.leader ?? null;
+
+function orchNote(d) {
+  if (d.mode === 'synced') return 'El líder cambia según el mapa (skin) que tengas puesto al crear el objetivo.';
+  if (d.mode === 'custom') return `Los objetivos se repartirán solo entre tus ${d.supers.length} super agente(s).`;
+  return 'El coordinador reparte cada objetivo entre los agentes que mejor encajen; las misiones sueltas van al agente que elijas.';
+}
+
+async function chooseOrch(id) {
+  if (!orch.data) { toast(orch.error ?? 'Cargando la orquestación…'); return; }
+  if (id === 'custom' && !orch.data.supers.length) {
+    toast('Para usar Personalizada crea primero un super agente (formulario de abajo)');
+    $('#sup-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#sup-form').elements.theme.focus({ preventScroll: true });
+    return;
+  }
+  Object.assign(orch.data, await apiPut('/api/orchestration', { mode: id, skin: currentSkinId() }));
+  renderOrch(); toast(`Orquestación: ${orch.data.modes[id].label}`, false);
+}
+
+function renderOrch() {
+  const d = orch.data;
+  const label = d ? d.modes[d.mode].label : orch.error ? 'sin conexión' : '…';
+  const leader = d?.mode === 'synced' ? currentLeader() : null;
+  $('#orch-bar').dataset.mode = d?.mode ?? '';
+  $('#orch-bar-mode').textContent = label.toUpperCase();
+  $('#orch-bar-info').textContent = !d ? (orch.error ? '· reinicia la oficina' : '') : leader ? `· lidera ${leader.name} y entrega un resultado único` : d.mode === 'custom' ? `· reparten: ${d.supers.map((s) => s.name).join(', ')}` : '· cada agente con su tarea';
+  $('#obj-orch').textContent = d ? `Modo de orquestación: ${label}${leader ? ` · lidera ${leader.name}` : ''}` : '';
+  $('#orch-error').textContent = orch.error ?? ''; $('#orch-error').hidden = !orch.error;
+  for (const b of document.querySelectorAll('[data-orch]')) {
+    const on = b.dataset.orch === d?.mode;
+    b.setAttribute('aria-checked', String(on));
+    b.querySelector('.orch-use').textContent = on ? '✓ Modo activo' : 'Usar este modo';
+  }
+  const box = $('#orch-leader');
+  box.hidden = !leader;
+  if (leader) {
+    const ctx = box.querySelector('canvas').getContext('2d');
+    ctx.clearRect(0, 0, 16, 22); ctx.drawImage(getLeaderSprite(leader.id), 0, 0);
+    box.querySelector('b').textContent = `★ ${leader.name}`;
+    box.querySelector('span').textContent = `${leader.role}. Recibe tu objetivo, lo reparte entre los agentes y cierra con un resultado único.`;
+  }
+  $('#orch-note').textContent = d ? orchNote(d) : '';
+  office?.update({ hq: leader ? { mode: 'synced', leader } : d?.mode === 'custom' ? { mode: 'custom', supers: d.supers } : null });
+  if (d) supersUi.render();
+}
+
+const supersUi = createSupersUi({
+  el, $, api, toast, confirmDialog,
+  getData: () => orch.data,
+  onChange: (data) => { Object.assign(orch.data, data); renderOrch(); refreshState().catch(() => {}); },
+  giveTask: (name) => openTaskDialog((f) => { f.agent.value = name; updateWho(true); syncAdvSummary(); }),
+  canEditTools: (tools) => canEditTools(tools),
+  skin: () => appliedSkin,
+});
+
+function setupOrchestration() {
+  supersUi.setup();
+  for (const b of document.querySelectorAll('[data-orch]')) b.onclick = guard(() => chooseOrch(b.dataset.orch));
+  $('#orch-chip').onclick = () => { document.querySelector('#tabs [data-view=system]').click(); setSysTab('orquestacion'); };
+  $('#orch-go').onclick = () => $('#obj-btn').click();
+  loadOrch(); // modo activo en la cabecera y líder en la oficina
+}
+
 const SYS_TAB_KEY = 'oficina.systab';
 function setSysTab(tab) {
-  const tabs = ['resumen', 'motores', 'ajustes', 'agentes', 'comunicaciones', 'registro'];
+  const tabs = ['resumen', 'motores', 'ajustes', 'agentes', 'orquestacion', 'comunicaciones', 'registro'];
   if (!tabs.includes(tab)) tab = 'resumen';
   $('#view-system').dataset.tab = tab;
   for (const b of document.querySelectorAll('.sys-tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -2207,10 +2290,12 @@ function setSysTab(tab) {
   if (tab === 'registro') renderLogs();
   if (tab === 'comunicaciones') renderComms();
   if (tab === 'agentes') renderAgentsCard();
+  if (tab === 'orquestacion') loadOrch();
 }
 
 function setupSystem() {
   setupAgentsIO();
+  setupOrchestration();
   setupVault();
   for (const b of document.querySelectorAll('.sys-tabs button')) b.onclick = () => setSysTab(b.dataset.tab);
   let saved = null;
@@ -2353,6 +2438,7 @@ function applySkin(announce = false) {
     baseTitle = `${sk.title} · Oficina Virtual`;
     paintBadge(attnCount);
     office?.setSkin(sk);
+    renderOrch(); // el líder cambia con el mapa
     if (state.agentOpen) renderAgent(); // el nombre de la sala cambia con el skin
   }
   for (const b of document.querySelectorAll('.skin-card')) b.setAttribute('aria-checked', String(b.dataset.skin === skinChoice));
@@ -2498,7 +2584,7 @@ function attnCard({ kind, task: t }) {
     head.append(cb);
   }
   head.append(el('strong', { textContent: `#${t.id} ${t.title}` }));
-  const meta = el('div', { className: 'attn-meta', textContent: [t.kind === 'objective' ? 'coordinador' : t.agent, t.project || 'sin proyecto', t.engine, since(t.finished_at ?? t.updated_at), t.review_of && `revisión de #${t.review_of}`, t.change_state === 'pending' && '✎ cambios por aplicar'].filter(Boolean).join(' · ') });
+  const meta = el('div', { className: 'attn-meta', textContent: [t.kind === 'objective' ? coordName(t) : t.agent, t.project || 'sin proyecto', t.engine, since(t.finished_at ?? t.updated_at), t.review_of && `revisión de #${t.review_of}`, t.change_state === 'pending' && '✎ cambios por aplicar'].filter(Boolean).join(' · ') });
   const pending = kind === 'plan' ? children(t.id).filter((k) => ['backlog', 'failed'].includes(k.status)).length : 0;
   const text = kind === 'failed' ? (t.error || 'Falló sin detalle') : kind === 'plan' ? `${pending} paso(s) pendientes de lanzar` : (t.result || '');
   const body = text ? el('div', { className: `attn-body${kind === 'failed' ? ' err' : ''}`, textContent: text.length > 1500 ? text.slice(-1500) : text }) : null; // de una pregunta importa el final
@@ -2565,7 +2651,7 @@ function renderInbox(items) {
   inbox.sig = sig;
   if (!shown.length) { list.replaceChildren(el('div', { className: 'ib-empty', textContent: items.length ? 'Nada en este filtro.' : 'Nada pendiente: todos tus agentes están al día. ✨' })); return; }
   list.replaceChildren(...shown.map(({ kind, task: t }) => {
-    const who = t.kind === 'objective' ? 'coordinador' : t.agent;
+    const who = t.kind === 'objective' ? coordName(t) : t.agent;
     const pending = kind === 'plan' ? children(t.id).filter((k) => ['backlog', 'failed'].includes(k.status)).length : 0;
     const ts = t.finished_at ?? t.updated_at ?? '';
     const avatar = el('span', { className: 'ib-avatar', textContent: who.slice(0, 2).toUpperCase() }, el('span', { className: 'k', textContent: INBOX_KIND[kind].icon }));
@@ -2604,7 +2690,7 @@ async function renderInboxChat() {
   let events = [];
   try { events = await api(`/api/tasks/${t.id}/events`); } catch { /* sin historial: se muestra lo que hay */ }
   if (inbox.open !== t.id || inbox.chatSig !== sig) return; // cambió mientras cargaba
-  const who = t.kind === 'objective' ? 'coordinador' : t.agent;
+  const who = t.kind === 'objective' ? coordName(t) : t.agent;
   const back = el('button', { type: 'button', textContent: '←', title: 'Volver a la bandeja' });
   back.setAttribute('aria-label', 'Volver a la bandeja');
   back.onclick = closeInboxChat;
@@ -2659,6 +2745,7 @@ async function renderInboxChat() {
 
 office = createOffice($('#office'), {
   onSelectAgent: (name) => openAgent(name),
+  onSelectLeader: () => $('#obj-btn').click(),
 });
 setupSkins();
 applySkin();

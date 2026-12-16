@@ -130,6 +130,31 @@ export function layoutOffice(agents, tasks) {
   return { rooms, chars };
 }
 
+const ACTIVE = new Set(['queued', 'running']);
+
+/**
+ * Carga de trabajo de la orquestación, para el contador «×N» de la Sala de Operaciones.
+ * synced: objectives = tareas que le diste al líder y siguen en marcha; steps = misiones de su reparto en marcha.
+ * custom: además byAgent[nombre] = { active, running } de cada super agente.
+ */
+export function orchLoad(tasks, mode, supers = []) {
+  const tag = (o) => (mode === 'synced' ? String(o.orch ?? '').startsWith('synced:') : o.orch === 'custom');
+  const out = { objectives: 0, waiting: 0, steps: 0, running: 0, byAgent: {} };
+  for (const o of tasks.filter((k) => k.kind === 'objective' && tag(k))) {
+    const kids = tasks.filter((k) => k.parent_id === o.id);
+    const live = kids.filter((k) => ACTIVE.has(k.status));
+    if (ACTIVE.has(o.status) || live.length) out.objectives++;
+    else if (kids.length && kids.every((k) => k.status === 'backlog')) out.waiting++;
+    out.steps += live.length;
+    out.running += [o, ...live].filter((k) => k.status === 'running').length;
+  }
+  for (const name of supers) {
+    const mine = tasks.filter((k) => k.agent === name && k.kind !== 'objective' && ACTIVE.has(k.status));
+    out.byAgent[name] = { active: mine.length, running: mine.filter((k) => k.status === 'running').length };
+  }
+  return out;
+}
+
 /** Avanza `dist` px hacia el destino. Devuelve la nueva posición, si llegó y cuánto se movió. */
 export function stepToward(pos, target, dist) {
   const dx = target.x - pos.x;

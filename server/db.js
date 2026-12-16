@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS = {
 const LIMIT_KEYS = new Set(['max_claude', 'max_ollama', 'max_api', 'max_codex', 'max_lmstudio']);
 
 const TASK_COLUMNS = ['title', 'description', 'project', 'agent', 'engine', 'mode', 'status', 'result', 'error',
-  'cost_usd', 'started_at', 'finished_at', 'parent_id', 'depends_on', 'kind', 'schedule_id', 'model', 'reply_text', 'branch', 'worktree', 'base_sha', 'change_state', 'chain_fired', 'workdir', 'used_model', 'allow_all', 'recipe', 'chain', 'deleted_at'];
+  'cost_usd', 'started_at', 'finished_at', 'parent_id', 'depends_on', 'kind', 'schedule_id', 'model', 'reply_text', 'branch', 'worktree', 'base_sha', 'change_state', 'chain_fired', 'workdir', 'used_model', 'allow_all', 'recipe', 'chain', 'deleted_at', 'orch', 'autorun'];
 
 function addColumnIfMissing(db, table, column, ddl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -130,6 +130,8 @@ export function openDb(file = config.dbFile) {
   addColumnIfMissing(db, 'tasks', 'allow_all', 'INTEGER NOT NULL DEFAULT 0'); // «Permitir todo»: el agente ya no te pregunta en esta misión
   addColumnIfMissing(db, 'tasks', 'consult_of', 'INTEGER'); // misión creada porque la #consult_of pidió ayuda a este agente
   addColumnIfMissing(db, 'tasks', 'deleted_at', 'TEXT'); // papelera: la misión (con su chat) se puede restaurar hasta que se vacíe
+  addColumnIfMissing(db, 'tasks', 'autorun', 'INTEGER'); // objetivo: lanzar el plan solo si ningún paso edita
+  addColumnIfMissing(db, 'tasks', 'orch', 'TEXT'); // orquestación del objetivo: «synced:<skin>» (líder del mapa) o «custom» (super agentes); vacío = individual
   addColumnIfMissing(db, 'tasks', 'recipe', 'TEXT'); // modo de trabajo que actúa (fix, laravel, srv_pull…): «mode» guarda su permiso
   addColumnIfMissing(db, 'tasks', 'reply_text', 'TEXT'); // respuesta del usuario en vuelo (o cancelada, lista para editar)
 
@@ -191,11 +193,11 @@ export function openDb(file = config.dbFile) {
   return {
     raw: db,
     createTask(t) {
-      const row = db.prepare(`INSERT INTO tasks (title, description, project, agent, engine, mode, parent_id, depends_on, kind, schedule_id, model, chain, review_of, consult_of, recipe)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+      const row = db.prepare(`INSERT INTO tasks (title, description, project, agent, engine, mode, parent_id, depends_on, kind, schedule_id, model, chain, review_of, consult_of, recipe, orch)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
         .get(t.title, t.description ?? '', t.project ?? null, t.agent, t.engine ?? 'auto', t.mode ?? 'read',
           t.parent_id ?? null, JSON.stringify(t.depends_on ?? []), t.kind ?? 'task', t.schedule_id ?? null, t.model ?? null,
-          JSON.stringify(t.chain ?? []), t.review_of ?? null, t.consult_of ?? null, t.recipe ?? null);
+          JSON.stringify(t.chain ?? []), t.review_of ?? null, t.consult_of ?? null, t.recipe ?? null, t.orch ?? null);
       return parseTask(row);
     },
     /** Permisos que pide el agente en modo infraestructura (comandos fuertes). */
@@ -310,6 +312,12 @@ export function openDb(file = config.dbFile) {
       q.setSetting.run('engine_models', JSON.stringify(cur));
       return cur;
     },
+    /** Modo de orquestación elegido: individual (por defecto), synced o custom. */
+    orchestration() {
+      const v = q.getSetting.get('orchestration')?.value;
+      return v === 'synced' || v === 'custom' ? v : 'individual';
+    },
+    setOrchestration(mode) { q.setSetting.run('orchestration', mode); return mode; },
     /** Última medición de modelos de Ollama en ESTA computadora: { at, results, best, free_gb } o null. */
     ollamaBench() { return this.engineBench('ollama'); },
     setOllamaBench(bench) { this.setEngineBench('ollama', bench); },

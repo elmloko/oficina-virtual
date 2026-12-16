@@ -12,6 +12,7 @@ import { tmpdir, homedir } from 'node:os';
 import { route } from './router.js';
 import { chatModels, hasModel, pickDefault, listLmStudio } from './ollama-models.js';
 import { buildPlanPrompt, parsePlan } from './coordinator.js';
+import { parseOrchTag, buildSyncedPrompt, buildCustomPrompt, ensureConsolidation, listSuperAgents, stepContext, FINAL_STEP } from './orchestration.js';
 import { chat, secretEnvNames } from './providers.js';
 import { noopLogger } from './logger.js';
 import { createVault } from './vault.js';
@@ -105,6 +106,12 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
 
   /** null = lista para correr, 'wait' = faltan dependencias, string = motivo de fallo. */
   function depState(task) {
+    // El paso que consolida espera a todos, pero no cae porque uno falle: integra lo que sí salió.
+    if (task.orch === FINAL_STEP) {
+      const deps = task.depends_on.map((d) => db.getTask(d)).filter(Boolean);
+      if (deps.some((d) => ['queued', 'running'].includes(d.status))) return 'wait';
+      return deps.some((d) => DONE_STATES.has(d.status)) ? null : 'Ningún paso anterior terminó bien: no hay nada que consolidar';
+    }
     for (const depId of task.depends_on) {
       const dep = db.getTask(depId);
       if (!dep) return `La dependencia #${depId} ya no existe`;
@@ -155,6 +162,10 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       const base = (replySnaps.get(id)?.cost_usd ?? 0) + (carry.get(id) ?? 0); // una respuesta suma al costo de lo ya gastado en la misión
       replySnaps.delete(id); carry.delete(id);
       patch(id, { status: task.consult_of ? 'done' : 'review', result: out.result, cost_usd: base + (out.cost ?? 0), reply_text: null, finished_at: new Date().toISOString() });
+      if (task.orch === FINAL_STEP && db.getTask(task.parent_id)) { // el resultado único vuelve al objetivo
+        patch(task.parent_id, { result: out.result, status: 'review', finished_at: new Date().toISOString() });
+        log(task.parent_id, 'info', `✅ Resultado final listo (consolidado en #${id}).`);
+      }
       logger.info(`#${id} terminó (${engine}${out.cost ? ` · $${out.cost.toFixed(3)}` : ''})`);
       try { spawnReviews(id); } catch (e) { log(id, 'error', `No se pudo lanzar la revisión automática: ${e.message}`); } // nunca debe fallar la misión original
     } catch (err) {
@@ -399,16 +410,28 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return { ok: true };
   });
 
+  /** Agentes que son super agentes (modo personalizado): el coordinador solo conoce a estos. */
+  function superRoster() {
+    const sup = new Set(listSuperAgents(config.agentsDir).map((s) => s.name));
+    return registry.listAgents().filter((a) => sup.has(a.name));
+  }
+
   function createPlan(task, text) {
-    const steps = parsePlan(text, new Set(registry.listAgents().map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
+    const orch = parseOrchTag(task.orch);
+    const allowed = orch.mode === 'custom' ? superRoster() : registry.listAgents();
+    let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
+    if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
     const ids = [];
-    for (const s of steps) {
-      const child = db.createTask({ ...s, parent_id: task.id, depends_on: s.depends_on.map((i) => ids[i]) });
+    for (const [i, s] of steps.entries()) {
+      const orchStep = orch.mode === 'synced' && steps.length > 1 && i === steps.length - 1 ? FINAL_STEP : null;
+      const child = db.createTask({ ...s, orch: orchStep, parent_id: task.id, depends_on: s.depends_on.map((i) => ids[i]) });
       ids.push(child.id);
       emit(child.id);
     }
-    log(task.id, 'info', `Plan creado: ${ids.length} pasos (#${ids.join(', #')}). Revísalo y lánzalo.`);
+    const auto = !!task.autorun && steps.every((s) => s.mode === 'read'); // lo que edita siempre espera tu confirmación
+    log(task.id, 'info', `Plan creado: ${ids.length} pasos (#${ids.join(', #')}). ${auto ? 'Se lanza solo: ningún paso edita.' : 'Revísalo y lánzalo.'}`);
     db.audit('plan.created', task.id, `${ids.length} pasos`);
+    if (auto) for (const id of ids) { try { enqueue(id); } catch (e) { log(task.id, 'error', `#${id} no se pudo lanzar: ${e.message}`); } }
   }
 
   /** Control total de este equipo: el usuario lo eligió a propósito para cualquier tipo de tarea. */
@@ -464,7 +487,11 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
 
   async function buildPrompt(task) {
     if (task.kind === 'objective') {
-      return buildPlanPrompt([task.title, task.description].filter(Boolean).join('\n'), registry.listAgents(), registry.listProjects());
+      const objective = [task.title, task.description].filter(Boolean).join('\n');
+      const orch = parseOrchTag(task.orch);
+      if (orch.mode === 'synced') return buildSyncedPrompt(objective, registry.listAgents(), registry.listProjects(), orch.leader);
+      if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(), registry.listProjects());
+      return buildPlanPrompt(objective, registry.listAgents(), registry.listProjects());
     }
     // El título es solo una etiqueta para identificar la misión; las instrucciones son la descripción.
     // (Sin descripción, el título es lo único que hay y se toma como la instrucción.)
@@ -472,8 +499,11 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     const parts = desc
       ? [`Título de la misión (solo es una etiqueta para identificarla; NO la tomes como instrucción): ${task.title}`, `INSTRUCCIONES (haz exactamente esto):\n${desc}`]
       : [`INSTRUCCIONES (haz exactamente esto):\n${task.title}`];
+    const objective = task.parent_id ? db.getTask(task.parent_id) : null;
+    if (objective?.kind === 'objective') parts.push(stepContext(objective, task, db.children(objective.id)));
     for (const depId of task.depends_on) {
       const dep = db.getTask(depId);
+      if (dep?.status === 'failed') { parts.push(`--- El paso #${dep.id} (${dep.title}) FALLÓ: ${String(dep.error ?? '').slice(0, 300)} ---`); continue; }
       if (dep?.result) parts.push(`--- Resultado del paso previo #${dep.id} (${dep.title}) ---\n${dep.result.slice(0, RESULT_CONTEXT_LIMIT)}`);
     }
     const turns = db.events(task.id).filter((e) => e.kind === 'answer' || e.kind === 'user' || e.kind === 'consult').slice(-CONVERSATION_TURNS);

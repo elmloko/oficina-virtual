@@ -2,6 +2,7 @@
 // hologramas, props temáticos y personajes animados (caminan, teclean, saludan, parpadean, se averían).
 import { CANVAS, CHAR, DEPARTMENTS, OPS_ROOM, DESK, GAP, layoutOffice, stepToward, wanderTarget } from './office-layout.js';
 import { getSprite } from './sprites.js';
+import { drawHq, hqTitle } from './ops-room.js';
 import { SCENES, EMBLEMS } from './scenes.js';
 import { DEFAULT_SKIN, deptView } from './skins.js';
 import { arc, progress, prune, FLIGHT_MS } from './comms.js';
@@ -277,10 +278,18 @@ function drawGalaxy(ctx, cx, cy, t, skin) {
 
 const clip = (ctx, s, maxW) => { let r = s; while (r.length > 1 && ctx.measureText(r).width > maxW) r = r.slice(0, -2) + '…'; return r; };
 
-function drawOpsBack(ctx, room, model, t, skin) {
+/** Pestaña del panel «Estado de la flota»: abierta muestra los detalles; contraída deja ver la sala entera. */
+function drawOpsBack(ctx, room, model, t, skin, open) {
   const { x, y, w } = room.rect;
   const { stats, tasks = [], agents = [] } = model;
-  drawGalaxy(ctx, x + w / 2, y + 112, t, skin);
+  if (!model.hq) drawGalaxy(ctx, x + w / 2, y + 112, t, skin); // con líder o super agentes, arriba va su oficina
+  if (!open) {
+    const tab = { x: x + 70, y: y + 279, w: w - 140, h: 17 };
+    px(ctx, tab.x, tab.y, tab.w, tab.h, '#050d16'); ctx.strokeStyle = skin.holo + 'aa'; ctx.lineWidth = 1; ctx.strokeRect(tab.x + 0.5, tab.y + 0.5, tab.w - 1, tab.h - 1);
+    ctx.font = `bold 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = skin.holo; ctx.fillText('▲ ESTADO DE LA FLOTA', x + w / 2, tab.y + 13);
+    ctx.textAlign = 'left';
+    return { ...tab, toggle: true };
+  }
 
   // datos reales de la oficina
   const count = (s) => tasks.filter((k) => k.status === s && k.kind !== 'objective').length;
@@ -292,7 +301,7 @@ function drawOpsBack(ctx, room, model, t, skin) {
   const px0 = x + 8; const py0 = y + 164; const pw = w - 16; const ph = 130;
   px(ctx, px0, py0, pw, ph, '#050d16'); ctx.strokeStyle = skin.holo + 'aa'; ctx.lineWidth = 1; ctx.strokeRect(px0 + 0.5, py0 + 0.5, pw - 1, ph - 1);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = skin.holo; ctx.fillText('ESTADO DE LA FLOTA', px0 + 10, py0 + 18);
+  ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = skin.holo; ctx.fillText('▼ ESTADO DE LA FLOTA', px0 + 10, py0 + 18);
   const paused = !!stats?.paused;
   const live = paused ? 'EN PAUSA' : stats ? 'EN LÍNEA' : 'SIN DATOS';
   ctx.textAlign = 'right'; ctx.fillStyle = paused ? '#ffd84a' : stats ? '#4ade80' : '#9aa6cc'; ctx.fillText(live, px0 + pw - 10, py0 + 18);
@@ -317,6 +326,7 @@ function drawOpsBack(ctx, room, model, t, skin) {
   cell(1, 2, 'Completadas', count('done'), { color: '#4ade80' });
   cell(0, 3, 'Por revisar', count('review'), { color: count('review') ? STATE_COLOR.review : VAL });
   cell(1, 3, 'Fallidas', count('failed'), { color: count('failed') ? '#ff6a6a' : VAL });
+  return { x: px0, y: py0, w: pw, h: 26, toggle: true }; // la cabecera contrae el panel
 }
 
 // ---------- personajes ----------
@@ -372,7 +382,7 @@ function drawEffects(ctx, a, t) {
 }
 
 // ---------- componente principal ----------
-export function createOffice(canvas, { onSelect, onSelectAgent } = {}) {
+export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader } = {}) {
   const ctx = canvas.getContext('2d');
   canvas.width = CANVAS.w; canvas.height = CANVAS.h;
   ctx.imageSmoothingEnabled = false;
@@ -383,6 +393,10 @@ export function createOffice(canvas, { onSelect, onSelectAgent } = {}) {
   const actors = new Map();
   const layers = new Map();
   let hover = null;
+  let spots = []; // zonas clicables: pestaña del estado de la flota, líder y super agentes
+  const FLEET_KEY = 'oficina.fleet';
+  let fleetOpen = true;
+  try { fleetOpen = localStorage.getItem(FLEET_KEY) !== 'closed'; } catch { /* sin almacenamiento: abierto */ }
   let skin = DEFAULT_SKIN;
   let raf = 0;
   let last = 0;
@@ -432,11 +446,20 @@ export function createOffice(canvas, { onSelect, onSelectAgent } = {}) {
     const textScale = Math.min(1.25, Math.max(1, Number(canvas.dataset.textScale) || 1)); // lo fija fitOffice() según cuánto se reduce el mapa
     ctx.fillStyle = skin.void; ctx.fillRect(0, 0, CANVAS.w, CANVAS.h);
     const drawables = [];
+    spots = [];
     for (const room of layout.rooms) {
       const base = DEPARTMENTS.find((d) => d.id === room.id);
       const dept = base && deptView(base, skin);
       ctx.drawImage(layerFor(room, base), room.rect.x, room.rect.y);
-      if (!dept) { drawWindow(ctx, room, { ...OPS_ROOM, color: skin.holo }, t, skin); drawOpsBack(ctx, room, model, t, skin); drawRoomTitle(ctx, room, OPS_ROOM.label, skin.holo, textScale, skin); continue; }
+      if (!dept && model.hq) {
+        const ops = { ...OPS_ROOM, color: skin.holo };
+        drawWindow(ctx, room, ops, t, skin);
+        spots = drawHq(ctx, room.rect, model.hq, model.tasks, t, skin, fleetOpen);
+        spots.push(drawOpsBack(ctx, room, model, t, skin, fleetOpen)); // el «Estado de la flota» está en todos los modos
+        drawRoomTitle(ctx, room, hqTitle(model.hq), skin.ui.gold, textScale, skin);
+        continue;
+      }
+      if (!dept) { drawWindow(ctx, room, { ...OPS_ROOM, color: skin.holo }, t, skin); spots.push(drawOpsBack(ctx, room, model, t, skin, fleetOpen)); drawRoomTitle(ctx, room, OPS_ROOM.label, skin.holo, textScale, skin); continue; }
       drawWindow(ctx, room, dept, t, skin);
       drawRoomTitle(ctx, room, dept.label, dept.color, textScale, skin);
       drawProp(ctx, room.id, room, t, skin);
@@ -475,9 +498,22 @@ export function createOffice(canvas, { onSelect, onSelectAgent } = {}) {
     const y = (ev.clientY - r.top) * (CANVAS.h / r.height);
     return [...actors.values()].filter((a) => x >= a.x - CHAR.w / 2 && x <= a.x + CHAR.w / 2 && y >= a.y - CHAR.h && y <= a.y).sort((p, q) => q.y - p.y)[0];
   };
-  canvas.addEventListener('mousemove', (ev) => { const a = hit(ev); hover = a?.agent ?? null; canvas.style.cursor = a ? 'pointer' : 'default'; if (reduced) draw(); });
+  const spotAt = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * (CANVAS.w / r.width); const y = (ev.clientY - r.top) * (CANVAS.h / r.height);
+    return spots.find((s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
+  };
+  canvas.addEventListener('mousemove', (ev) => { const a = hit(ev); hover = a?.agent ?? null; canvas.style.cursor = a || spotAt(ev) ? 'pointer' : 'default'; if (reduced) draw(); });
   canvas.addEventListener('mouseleave', () => { hover = null; if (reduced) draw(); });
   canvas.addEventListener('click', (ev) => {
+    const spot = spotAt(ev);
+    if (spot?.toggle) {
+      fleetOpen = !fleetOpen;
+      try { localStorage.setItem(FLEET_KEY, fleetOpen ? 'open' : 'closed'); } catch { /* vale solo esta sesión */ }
+      if (reduced) draw();
+      return;
+    }
+    if (spot) { if (spot.leader) onSelectLeader?.(); else onSelectAgent?.(spot.agent); return; }
     const a = hit(ev);
     if (!a) return;
     if (onSelectAgent) onSelectAgent(a.agent); else if (a.taskId) onSelect?.(a.taskId);
@@ -485,7 +521,10 @@ export function createOffice(canvas, { onSelect, onSelectAgent } = {}) {
 
   return {
     setSkin(next) { skin = next; layers.clear(); if (reduced) draw(); },
-    update(next) { model = { ...model, ...next }; layout = layoutOffice(model.agents, model.tasks); sync(); if (reduced) draw(); },
+    update(next) {
+      model = { ...model, ...next };
+      const own = new Set(model.hq?.mode === 'custom' ? model.hq.supers.map((s) => s.name) : []); // trabajan en su taller, no en los departamentos
+      layout = layoutOffice(model.agents.filter((a) => !own.has(a.name)), model.tasks); sync(); if (reduced) draw(); },
     setComms(next) { comms = next; if (reduced) draw(); },
     start() { cancelAnimationFrame(raf); last = 0; raf = requestAnimationFrame(draw); if (reduced) draw(); },
     stop() { cancelAnimationFrame(raf); },

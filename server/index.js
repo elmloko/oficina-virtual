@@ -10,6 +10,7 @@ import { createScheduler, validateSpec } from './scheduler.js';
 import { TEMPLATES } from './templates.js';
 import { route } from './router.js';
 import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef } from './registry.js';
+import { ORCH_MODES, isOrchMode, leaderList, leaderFor, orchTag, listSuperAgents, saveSuperAgent, deleteSuperAgent } from './orchestration.js';
 import { exportBundle, readUpload, planImport, applyImport, scanSources, pickScanned, MAX_IMPORT } from './agents-io.js';
 import { insideBase } from './workspace.js';
 import { CLAUDE_MODELS, ollamaChatModels } from './system.js';
@@ -291,6 +292,7 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
       return send(res, 410, { error: 'Esta misión está en la papelera: restáurala para retomarla' });
     }
     // ---------- papelera ----------
+    if (method === 'GET' && url.pathname === '/api/clients') return send(res, 200, { open: sockets.size }); // pestañas con la web abierta (lo usa el arranque automático)
     if (method === 'GET' && url.pathname === '/api/trash') return send(res, 200, { days: TRASH_DAYS, items: db.trashList() });
     if (method === 'DELETE' && url.pathname === '/api/trash') { // vaciar: borra del todo
       const items = db.trashList();
@@ -813,10 +815,51 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
       broadcast({ type: 'providers' });
       return send(res, 200, publicServers());
     }
+    // ---------- orquestación: individual / sincronizada (líder del mapa) / personalizada (super agentes) ----------
+    const orchState = (skin) => ({
+      mode: db.orchestration(), modes: ORCH_MODES, leaders: leaderList(), leader: leaderFor(skin),
+      supers: listSuperAgents(config.agentsDir), agents: listAgents().map((a) => ({ name: a.name, description: a.description, tools: a.tools })),
+    });
+    if (method === 'GET' && url.pathname === '/api/orchestration') return send(res, 200, orchState(url.searchParams.get('skin')));
+    if (method === 'PUT' && url.pathname === '/api/orchestration') {
+      const body = await readJson(req);
+      if (!isOrchMode(body.mode)) return send(res, 400, { error: 'Modo de orquestación inválido' });
+      if (body.mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Crea primero al menos un super agente para usar el modo personalizado' });
+      db.setOrchestration(body.mode);
+      db.audit('orchestration.mode', null, body.mode);
+      return send(res, 200, orchState(body.skin));
+    }
+    if (method === 'POST' && url.pathname === '/api/orchestration/supers') {
+      const out = await saveSuperAgent(config.agentsDir, await readJson(req));
+      if (out.error) return send(res, out.status, { error: out.error });
+      db.audit('super.create', null, out.name);
+      broadcast({ type: 'agents-changed' });
+      return send(res, 201, orchState());
+    }
+    if ((r = m(/^\/api\/orchestration\/supers\/([a-z0-9][a-z0-9_-]{1,63})$/))) {
+      if (method === 'PUT') {
+        const out = await saveSuperAgent(config.agentsDir, { ...(await readJson(req)), name: r[1] }, { update: true });
+        if (out.error) return send(res, out.status, { error: out.error });
+        db.audit('super.update', null, out.name);
+        broadcast({ type: 'agents-changed' });
+        return send(res, 200, orchState());
+      }
+      if (method === 'DELETE') {
+        const out = await deleteSuperAgent(config.agentsDir, r[1]);
+        if (out.error) return send(res, out.status, { error: out.error });
+        if (db.orchestration() === 'custom' && !listSuperAgents(config.agentsDir).length) db.setOrchestration('individual'); // sin super agentes no hay modo personalizado
+        db.audit('super.delete', null, r[1]);
+        broadcast({ type: 'agents-changed' });
+        return send(res, 200, orchState());
+      }
+    }
     if (method === 'POST' && url.pathname === '/api/objectives') {
       const body = await readJson(req);
       if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Falta el objetivo' });
-      const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective' });
+      const mode = db.orchestration();
+      if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Modo personalizado sin super agentes: crea uno en Sistema → Orquestación o cambia de modo' });
+      const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });
+      if (body.autorun === true) db.updateTask(task.id, { autorun: 1 });
       db.audit('objective.create', task.id, task.title);
       emit(task.id);
       return send(res, 201, task);

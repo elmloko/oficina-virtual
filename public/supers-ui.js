@@ -1,0 +1,160 @@
+// Constructor de super agentes (Sistema → Orquestación): plantillas, buscador de personalidades, vista previa y tarjetas.
+import { DEPARTMENTS, deptOf } from './office-layout.js';
+import { COSTUME_NAMES, COLORS, getSuperSprite } from './super-look.js';
+
+export const TEMPLATES = [
+  { icon: '💻', label: 'Desarrollo', name: 'desarrollo', theme: 'Desarrollo de funcionalidades de extremo a extremo', sources: ['backend', 'frontend', 'dba', 'tester'], costume: 'pilot', color: '#4a8ae8' },
+  { icon: '🏗️', label: 'Infraestructura', name: 'infraestructura', theme: 'Servidores, nube y redes', sources: ['cloud', 'iac', 'netsec', 'windows-admin'], costume: 'astromech', color: '#ff9a3c' },
+  { icon: '📈', label: 'Monitoreo', name: 'monitoreo', theme: 'Logs, alertas, rendimiento y costos', sources: ['sre', 'performance', 'cost-optimizer'], costume: 'scout', color: '#4ab868' },
+  { icon: '📝', label: 'Documentos', name: 'documentos', theme: 'Documentación e informes', sources: ['docs', 'reporter', 'translator'], costume: 'protocol', color: '#e8c84a' },
+  { icon: '🔎', label: 'Consultas', name: 'consultas', theme: 'Responder consultas e investigar', sources: ['researcher', 'analyst', 'summarizer'], costume: 'sage', color: '#8a68e0', readonly: true },
+  { icon: '🚀', label: 'DevOps', name: 'devops-pro', theme: 'CI/CD, contenedores y despliegues', sources: ['devops', 'cicd', 'k8s'], costume: 'trooper', color: '#e0553a' },
+];
+export const TONES = { '': 'Normal', directo: 'Directo', didactico: 'Didáctico', estricto: 'Estricto', creativo: 'Creativo' };
+const MAX = 8;
+const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const blank = () => ({ name: '', theme: '', description: '', focus: '', sources: [], costume: '', color: '', tone: '', readonly: false });
+
+/** deps: { el, $, api, toast, confirmDialog, getData, onChange(data), giveTask(name), canEditTools, skin() } */
+export function createSupersUi(deps) {
+  const { el, $ } = deps;
+  let draft = blank();
+  let editing = null;
+  let query = '';
+  const form = () => $('#sup-form');
+  const field = (n) => form().elements[n];
+
+  const portrait = (s, cls) => {
+    const c = el('canvas', { width: 16, height: 22, className: cls });
+    c.getContext('2d').drawImage(getSuperSprite(s, undefined, deps.skin()), 0, 0);
+    return c;
+  };
+  const pressed = (b, on) => { b.setAttribute('aria-pressed', String(on)); return b; };
+  const button = (cls, text, onclick, props = {}) => { const b = el('button', { type: 'button', className: cls, textContent: text, ...props }); b.onclick = onclick; return b; };
+
+  /** Vuelca el borrador a los campos (al usar una plantilla, editar o limpiar). */
+  function load(next, editName = null) {
+    draft = { ...blank(), ...next, sources: [...(next.sources ?? [])] };
+    editing = editName;
+    for (const n of ['name', 'theme', 'description', 'focus']) field(n).value = draft[n];
+    field('readonly').checked = draft.readonly;
+    field('name').readOnly = !!editing;
+    form().querySelector('.form-error').textContent = '';
+    render();
+  }
+
+  function toggleSource(name) {
+    const i = draft.sources.indexOf(name);
+    if (i >= 0) draft.sources.splice(i, 1);
+    else if (draft.sources.length >= MAX) return deps.toast(`Como máximo ${MAX} personalidades`);
+    else draft.sources.push(name);
+    renderPick(); renderPreview();
+  }
+
+  function renderTemplates(d) {
+    const have = new Set(d.agents.map((a) => a.name));
+    $('#sup-templates').replaceChildren(
+      ...TEMPLATES.map((t) => ({ ...t, sources: t.sources.filter((s) => have.has(s)) })).filter((t) => t.sources.length >= 2).map((t) => {
+        const taken = d.supers.some((s) => s.name === t.name);
+        return button('sup-tpl', `${t.icon} ${t.label}`, () => load({ ...t, name: taken ? `${t.name}-2` : t.name }), { title: `Junta: ${t.sources.join(', ')}` });
+      }),
+      button('sup-tpl', '✨ En blanco', () => load(blank())),
+    );
+  }
+
+  function renderPick() {
+    const d = deps.getData();
+    const q = query.trim().toLowerCase();
+    const list = d.agents.filter((a) => a.name !== editing && a.name !== draft.name && (!q || `${a.name} ${a.description}`.toLowerCase().includes(q)));
+    $('#sup-chosen').replaceChildren(el('b', { textContent: `${draft.sources.length}/${MAX}` }),
+      ...(draft.sources.length ? draft.sources.map((n) => button('sup-chip on', `${n} ✕`, () => toggleSource(n), { title: `Quitar ${n}` })) : [el('span', { className: 'muted', textContent: 'Elige al menos 2 personalidades' })]));
+    $('#sup-pick').replaceChildren(...DEPARTMENTS.map((dept) => {
+      const mine = list.filter((a) => deptOf(a.name) === dept.id);
+      if (!mine.length) return null;
+      const title = el('h4', { textContent: dept.label });
+      title.style.color = dept.color;
+      return el('div', { className: 'sup-group' }, title, el('div', { className: 'sup-chips' }, ...mine.map((a) => pressed(button('sup-chip', a.name, () => toggleSource(a.name), { title: a.description }), draft.sources.includes(a.name)))));
+    }).filter(Boolean));
+    if (!list.length) $('#sup-pick').replaceChildren(el('div', { className: 'muted', textContent: 'Ningún agente coincide con la búsqueda.' }));
+  }
+
+  function renderLook() {
+    const pick = (key, value) => () => { draft[key] = value; renderLook(); renderPreview(); };
+    $('#sup-costumes').replaceChildren(
+      pressed(button('sup-costume', 'Auto', pick('costume', ''), { title: 'El traje de su departamento' }), !draft.costume),
+      ...Object.entries(COSTUME_NAMES).map(([id, label]) => {
+        const b = pressed(button('sup-costume', '', pick('costume', id), { title: label, ariaLabel: label }), draft.costume === id);
+        b.append(portrait({ name: draft.name, costume: id, color: draft.color }, 'sup-mini'));
+        return b;
+      }));
+    $('#sup-colors').replaceChildren(
+      pressed(button('sup-color none', '∅', pick('color', ''), { title: 'Color original' }), !draft.color),
+      ...COLORS.map((c) => { const b = pressed(button('sup-color', '', pick('color', c), { ariaLabel: `Color ${c}` }), draft.color === c); b.style.background = c; return b; }));
+    $('#sup-tones').replaceChildren(...Object.entries(TONES).map(([id, label]) => pressed(button('sup-chip', label, pick('tone', id)), draft.tone === id)));
+  }
+
+  function renderPreview() {
+    const d = deps.getData();
+    const tools = d.agents.filter((a) => draft.sources.includes(a.name)).map((a) => a.tools);
+    const edits = !draft.readonly && tools.some((t) => deps.canEditTools(t));
+    $('#sup-preview').replaceChildren(portrait(draft, 'sup-big'),
+      el('b', { textContent: draft.name || slug(draft.theme) || 'nuevo-super-agente' }),
+      el('span', { textContent: draft.theme || 'Sin tema todavía' }),
+      el('span', { className: `sup-perm${edits ? ' edit' : ''}`, textContent: edits ? '✎ Puede editar archivos' : '👁 Solo lectura' }),
+      el('span', { className: 'muted', textContent: draft.sources.length ? draft.sources.join(' + ') : 'Sin personalidades' }));
+    $('#sup-save').textContent = editing ? 'Guardar cambios' : 'Crear super agente';
+    $('#sup-cancel').hidden = !editing;
+  }
+
+  function renderList(d) {
+    $('#sup-count').textContent = `(${d.supers.length})`;
+    $('#sup-list').replaceChildren(...(d.supers.length ? d.supers.map((s) => {
+      const del = button('danger', 'Borrar', async () => {
+        if (!(await deps.confirmDialog('Borrar super agente', `Se borrará «${s.name}» de tu carpeta de agentes. Los agentes que lo componen no se tocan.`))) return;
+        try {
+          deps.onChange(await deps.api(`/api/orchestration/supers/${s.name}`, { method: 'DELETE' }));
+          if (editing === s.name) load(blank());
+          deps.toast(`${s.name} borrado`, false);
+        } catch (e) { deps.toast(e.message); }
+      });
+      return el('article', { className: 'sup-card' }, portrait(s, 'sup-avatar'),
+        el('div', { className: 'sup-card-body' }, el('b', { textContent: s.name }), el('span', { textContent: s.theme }),
+          el('div', { className: 'sup-chips' }, ...s.sources.map((n) => el('span', { className: 'sup-tag', textContent: n }))),
+          el('span', { className: `sup-perm${deps.canEditTools(s.tools) ? ' edit' : ''}`, textContent: deps.canEditTools(s.tools) ? '✎ puede editar' : '👁 solo lectura' })),
+        el('div', { className: 'sup-card-actions' },
+          button('primary', '▶ Dar tarea', () => deps.giveTask(s.name)),
+          button('', 'Editar', () => { load({ ...s, description: s.description.startsWith('Super agente de ') ? '' : s.description }, s.name); form().scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
+          button('', 'Duplicar', () => { load({ ...s, name: `${s.name}-copia` }); form().scrollIntoView({ behavior: 'smooth', block: 'start' }); field('name').focus({ preventScroll: true }); }),
+          del));
+    }) : [el('div', { className: 'empty', textContent: 'Aún no tienes super agentes. Pulsa una plantilla y luego «Crear super agente».' })]));
+  }
+
+  function render() {
+    const d = deps.getData();
+    if (!d) return;
+    renderTemplates(d); renderPick(); renderLook(); renderPreview(); renderList(d);
+  }
+
+  function setup() {
+    const f = form();
+    for (const n of ['name', 'theme', 'description', 'focus']) field(n).addEventListener('input', () => { draft[n] = field(n).value; if (n === 'name' || n === 'theme') renderPreview(); });
+    field('readonly').onchange = () => { draft.readonly = field('readonly').checked; renderPreview(); };
+    $('#sup-search').addEventListener('input', (e) => { query = e.target.value; renderPick(); });
+    $('#sup-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+    $('#sup-cancel').onclick = () => load(blank());
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const err = f.querySelector('.form-error'); err.textContent = '';
+      const name = (draft.name.trim() || slug(draft.theme));
+      if (draft.sources.length < 2) { err.textContent = 'Elige al menos 2 personalidades'; return; }
+      try {
+        const path = editing ? `/api/orchestration/supers/${editing}` : '/api/orchestration/supers';
+        deps.onChange(await deps.api(path, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ ...draft, name }) }));
+        deps.toast(`Super agente «${name}» ${editing ? 'actualizado' : 'creado'}`, false);
+        load(blank());
+      } catch (x) { err.textContent = x.message; }
+    };
+  }
+
+  return { setup, render };
+}

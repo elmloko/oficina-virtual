@@ -17,7 +17,7 @@ const P = (v, key, fallback, shift = 0) => {
 const cache = new Map();
 
 /** Une las partes pintadas con `r` y devuelve un lienzo con contorno. */
-function build(draw, outline = OUTLINE) {
+export function buildSprite(draw, outline = OUTLINE) {
   const c = document.createElement('canvas');
   c.width = NATIVE.w; c.height = NATIVE.h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -253,7 +253,7 @@ export function getSprite(dept, agent, pose, skin = null) {
   if (!c) {
     const v = { h: hash(agent), pal };
     const draw = ARCHETYPES[name] ?? pilot;
-    c = build((r) => draw(r, v, pose), skin?.outline ?? OUTLINE);
+    c = buildSprite((r) => draw(r, v, pose), skin?.outline ?? OUTLINE);
     cache.set(key, c);
   }
   return c;

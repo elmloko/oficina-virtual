@@ -171,3 +171,21 @@ test('wanderTarget: siempre cerca del punto de origen', () => {
   }
   assert.deepEqual(wanderTarget(home, () => 0.5), home);
 });
+
+test('orquestación: ×N cuenta las tareas dadas al líder y la carga de cada super agente', async () => {
+  const { orchLoad } = await import('./office-layout.js');
+  const obj = (id, status, orch = 'synced:jedi') => ({ id, kind: 'objective', status, orch, agent: 'coordinador' });
+  const step = (id, parent_id, status, agent = 'backend') => ({ id, parent_id, status, agent, kind: 'task' });
+  const tasks = [
+    obj(1, 'running'), // planificando
+    obj(2, 'review'), step(10, 2, 'running'), step(11, 2, 'queued'),
+    obj(3, 'review'), step(12, 3, 'queued'),
+    obj(4, 'review'), step(13, 4, 'backlog'), // espera confirmación
+    obj(5, 'review'), step(14, 5, 'review'), // terminado
+    obj(6, 'running', null), // individual: no es del líder
+    step(20, null, 'running', 'api-segura'), step(21, null, 'queued', 'api-segura'), step(22, null, 'done', 'api-segura'),
+  ];
+  const s = orchLoad(tasks, 'synced');
+  assert.deepEqual([s.objectives, s.steps, s.waiting, s.running], [3, 3, 1, 2]);
+  assert.deepEqual(orchLoad(tasks, 'custom', ['api-segura', 'otro']).byAgent, { 'api-segura': { active: 2, running: 1 }, otro: { active: 0, running: 0 } });
+});
