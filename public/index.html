@@ -136,6 +136,9 @@
     </nav>
     <div class="sys-grid">
       <article class="card-sys wide" id="card-kpi" data-g="resumen"><div id="sys-kpi" class="kpis"></div></article>
+      <article class="card-sys wide" id="card-office" data-g="resumen"><h2>Servidor de la oficina</h2>
+        <div class="office-ctl"><p id="office-status" role="status"></p>
+          <span class="office-btns"><button type="button" id="office-restart">Reiniciar</button><button type="button" id="office-reload" title="Vuelve a cargar la web sin tocar el servidor ni las misiones">Recargar página</button><button type="button" id="office-stop" class="danger">Detener</button></span></div></article>
       <article class="card-sys" id="card-motors" data-g="resumen"><h2>Motores <button type="button" class="mini-link" id="goto-engines">Configurar →</button></h2><div id="sys-motors"></div></article>
       <article class="card-sys" id="card-queue" data-g="resumen"><h2>Cola en vivo <span class="q-actions"><button id="queue-toggle" title="Las misiones en curso terminan; las que esperan no arrancan">Pausar cola</button><button id="cancel-all" class="danger" title="Detiene lo que corre y vacía la espera">Cancelar todo</button></span></h2><div id="sys-queue"></div></article>
       <article class="card-sys" id="card-health" data-g="resumen"><h2>Entorno</h2><div id="sys-health"></div></article>

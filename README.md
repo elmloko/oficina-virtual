@@ -128,6 +128,17 @@ Cada proveedor con clave tiene un botón **⏻ Desactivar / Activar**. Desactiva
 
 Doble clic en `iniciar-oficina.cmd` (o `npm start` en una cmd) y entra en http://localhost:4000. Así la oficina usa el Claude Code, Codex y Ollama de tu PC. No la abras a la vez que la de Docker: las dos usan el puerto 4000 (`docker compose stop` para parar la de Docker).
 
+### Reiniciar y detener desde la web
+
+En **Sistema → Resumen → Servidor de la oficina** están los botones **Reiniciar**, **Recargar página** y **Detener**; no hace falta abrir una consola.
+
+- Si cambia el código de `server/`, la web avisa sola con un botón «Reiniciar ahora». Al terminar, la página se recarga.
+- Si hay misiones en curso o en espera, pide confirmación: se cancelan y vuelven al Hangar.
+- Con la oficina detenida, la misma dirección muestra un botón **Encender oficina**. Si el servidor no logra arrancar, ahí se ve el error.
+- Funciona porque `iniciar-oficina.cmd`, `iniciar-oficina-oculto.vbs` y `npm start` abren `server/launcher.js`, que lanza el servidor y espera. Con `npm run dev` o `node server/index.js` los botones salen desactivados.
+- Para cerrarla del todo (también la pantalla de «Oficina detenida») usa `detener-oficina.cmd`.
+- En Docker solo está «Reiniciar»; para detenerla usa Docker Desktop.
+
 ## Ejecutar en Docker (con los modelos de tu PC)
 
 Los modelos no se copian al contenedor: la oficina les habla a Ollama y LM Studio de tu PC por `host.docker.internal`.

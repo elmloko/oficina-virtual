@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server/index.js",
+    "start": "node server/launcher.js",
     "dev": "node --watch server/index.js",
     "test": "node --test server/*.test.js public/*.test.js"
   },

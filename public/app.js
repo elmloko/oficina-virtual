@@ -2200,7 +2200,7 @@ function setupAgentsIO() {
 }
 
 // ---------- orquestación: individual · sincronizada (líder del mapa) · personalizada (super agentes) ----------
-const orch = { data: null, error: null };
+const orch = { data: null, error: null, stale: false };
 const currentSkinId = () => appliedSkin?.id ?? 'clasico';
 const apiPut = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body) });
 /** Quién coordina un objetivo: el líder del mapa en modo sincronizada; si no, «coordinador». */
@@ -2209,9 +2209,10 @@ const coordName = (t) => (typeof t.orch === 'string' && t.orch.startsWith('synce
 async function loadOrch() {
   try {
     orch.data = await api(`/api/orchestration?skin=${encodeURIComponent(currentSkinId())}`);
-    orch.error = null;
+    orch.error = null; orch.stale = false;
   } catch (e) {
-    orch.error = e.status === 404 ? 'El servidor de la oficina es anterior a este cambio. Reinícialo (detener-oficina.cmd y luego iniciar-oficina.cmd) y recarga con Ctrl+F5.' : `No se pudo cargar la orquestación: ${e.message}`;
+    orch.stale = e.status === 404;
+    orch.error = orch.stale ? (state.server?.can_restart ? 'El servidor de la oficina es anterior a este cambio y hay que reiniciarlo.' : OLD_SERVER) : `No se pudo cargar la orquestación: ${e.message}`;
   }
   renderOrch();
 }
@@ -2244,7 +2245,8 @@ function renderOrch() {
   $('#orch-bar-mode').textContent = label.toUpperCase();
   $('#orch-bar-info').textContent = !d ? (orch.error ? '· reinicia la oficina' : '') : leader ? `· lidera ${leader.name} y entrega un resultado único` : d.mode === 'custom' ? `· reparten: ${d.supers.map((s) => s.name).join(', ')}` : '· cada agente con su tarea';
   $('#obj-orch').textContent = d ? `Modo de orquestación: ${label}${leader ? ` · lidera ${leader.name}` : ''}` : '';
-  $('#orch-error').textContent = orch.error ?? ''; $('#orch-error').hidden = !orch.error;
+  $('#orch-error').replaceChildren(orch.error ?? '', ...(orch.stale && state.server?.can_restart ? [el('button', { type: 'button', className: 'primary', textContent: 'Reiniciar ahora', onclick: restartOffice })] : []));
+  $('#orch-error').hidden = !orch.error;
   for (const b of document.querySelectorAll('[data-orch]')) {
     const on = b.dataset.orch === d?.mode;
     b.setAttribute('aria-checked', String(on));
@@ -2294,6 +2296,7 @@ function setSysTab(tab) {
 }
 
 function setupSystem() {
+  setupOfficeCard();
   setupAgentsIO();
   setupOrchestration();
   setupVault();
@@ -2311,6 +2314,72 @@ function setupSystem() {
   $('#log-level').onchange = renderLogs;
 }
 
+// ---------- servidor de la oficina: reiniciar, detener y recargar sin abrir una consola ----------
+const OLD_SERVER = 'El servidor en marcha es anterior a estos botones. Reinícialo a mano una última vez: ejecuta detener-oficina.cmd y luego iniciar-oficina.cmd.';
+let closingOffice = false;
+
+function renderOfficeCard() {
+  const s = state.server;
+  const p = $('#office-status');
+  if (closingOffice) return; // el texto lo lleva la acción en curso
+  p.className = !s || s.outdated ? 'warn' : '';
+  p.textContent = !s ? OLD_SERVER
+    : s.outdated ? (s.can_restart ? 'El código del servidor cambió desde que arrancó. Reinícialo para usar la versión nueva.' : 'El código del servidor cambió desde que arrancó. Ciérralo y ábrelo con iniciar-oficina.cmd para usar la versión nueva.')
+      : !s.can_restart ? 'Al día. Para reiniciarla desde aquí, ábrela con iniciar-oficina.cmd.'
+        : `Al día. En marcha desde ${new Date(s.started_at).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}.`;
+  $('#office-restart').disabled = !s?.can_restart;
+  $('#office-restart').className = s?.outdated ? 'primary' : '';
+  $('#office-stop').hidden = s?.launcher === 'docker';
+  $('#office-stop').disabled = !s?.can_stop;
+}
+
+/** Reinicia o detiene la oficina y recarga la página cuando el servidor (o la pantalla de «Oficina detenida») responde. */
+async function closeOffice(action) {
+  if (closingOffice) return;
+  const restart = action === 'restart';
+  if (!restart && !(await confirmDialog('Detener la oficina', 'Las rutinas y Telegram dejarán de funcionar. En esta misma dirección quedará un botón para volver a encenderla.'))) return;
+  const before = state.server?.started_at;
+  try { await post(`/api/office/${action}`); } catch (e) {
+    if (!e.data?.needsConfirm) throw e;
+    if (!(await confirmDialog(restart ? 'Reiniciar con misiones en curso' : 'Detener con misiones en curso', `${e.message}. ¿Continuar?`))) return;
+    await post(`/api/office/${action}`, { confirm: true });
+  }
+  closingOffice = true;
+  for (const b of document.querySelectorAll('#office-restart, #office-stop')) b.disabled = true;
+  const msg = restart ? 'Reiniciando la oficina… la página se recargará sola.' : 'Deteniendo la oficina…';
+  $('#office-status').textContent = msg; toast(msg, false);
+  for (const end = Date.now() + 30_000; Date.now() < end;) {
+    await new Promise((ok) => setTimeout(ok, 500));
+    const now = await api('/api/office').catch(() => null); // sin respuesta: aún está cambiando
+    if (now && (now.state === 'stopped' || (now.state === 'running' && now.started_at !== before))) return location.reload();
+  }
+  closingOffice = false; renderOfficeCard();
+  throw new Error('La oficina no respondió en 30 segundos. Revisa data/oficina.log y ábrela con iniciar-oficina.cmd.');
+}
+const restartOffice = guard(() => closeOffice('restart'));
+
+/** Avisa una vez si hace falta reiniciar, o si el servidor se reinició y esta pestaña sigue con la web anterior. */
+let outdatedNotice = null;
+let reloadNoticed = false;
+function trackServer(next) {
+  const prev = state.server;
+  state.server = next ?? null;
+  if (!closingOffice && prev && next && prev.started_at !== next.started_at && !reloadNoticed) {
+    reloadNoticed = true;
+    notice({ icon: '↻', title: 'La oficina se reinició', lines: ['Recarga la página para usar la versión nueva.'], actions: [['Recargar página', () => location.reload(), true]] });
+  }
+  if (next?.outdated && next.can_restart && !outdatedNotice) {
+    outdatedNotice = notice({ icon: '↻', title: 'Hay cambios en el servidor', lines: ['Reinicia la oficina para usar la versión nueva.'], actions: [['Reiniciar ahora', () => { restartOffice(); }, true]] });
+  } else if (!next?.outdated && outdatedNotice) { outdatedNotice.remove(); outdatedNotice = null; }
+  renderOfficeCard();
+}
+
+function setupOfficeCard() {
+  $('#office-restart').onclick = restartOffice;
+  $('#office-stop').onclick = guard(() => closeOffice('stop'));
+  $('#office-reload').onclick = () => location.reload();
+}
+
 // ---------- datos en vivo ----------
 let office;
 async function refreshState() {
@@ -2321,6 +2390,7 @@ async function refreshState() {
   state.messages = s.messages ?? state.messages;
   state.servers = s.servers ?? state.servers ?? [];
   Object.assign(state, { agents: s.agents, projects: s.projects, providers: s.providers ?? [], stats: s.stats, settings: s.settings, templates: s.templates, schedules: s.schedules, costs: s.costs });
+  trackServer(s.office);
   const before = state.tasks;
   state.tasks = new Map(s.tasks.map((t) => [t.id, t]));
   if (state.booted) for (const t of s.tasks) handleTransition(before.get(t.id)?.status, t); // por si el WebSocket se perdió un cambio

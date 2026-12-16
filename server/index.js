@@ -26,6 +26,7 @@ import { setEnvVar, KEY_RE } from './envfile.js';
 import { MODES, splitMode, levelOf, modeAgent, modeLabel } from './modes.js';
 import { createVault, SECRET_NAME_RE, PLACEHOLDER_RE, placeholder, validateSecret } from './vault.js';
 import { createProbe, collectSystem } from './system.js';
+import { createOfficeCtl, officeCtlFromEnv, trusted, EXIT_RESTART, EXIT_STOP } from './office-ctl.js';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 /** Días que una misión borrada se guarda en la papelera antes de borrarse del todo (TRASH_DAYS, 30 por defecto). */
@@ -111,7 +112,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources } = {}) {
+export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -200,9 +201,18 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
     return ids.length;
   }
 
-  // Anti DNS-rebinding / CSRF: solo aceptamos Host local y, si hay Origin, que sea local.
-  const localHost = (h) => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(h ?? '');
-  const trusted = (req) => localHost(req.headers.host) && (!req.headers.origin || localHost(req.headers.origin.replace(/^https?:\/\//, '')));
+  // ---------- reiniciar y detener la oficina ----------
+  let closing = false;
+  const officeInfo = () => ({ state: closing ? 'closing' : 'running', started_at: startedAt.toISOString(), launcher: officeCtl.launcher, can_restart: officeCtl.canRestart, can_stop: officeCtl.canStop, outdated: officeCtl.outdated() });
+  const busyTasks = () => db.listTasks().filter((t) => ['running', 'queued'].includes(t.status)).length;
+  /** Cancela lo que esté en curso (vuelve al Hangar y no quedan agentes sueltos trabajando) y termina el proceso. */
+  async function closeOffice(code) {
+    runner.setPaused(true); // que no arranque nada más mientras se cierra
+    if (busyTasks()) runner.cancelAll();
+    const end = Date.now() + 5000;
+    while (Date.now() < end && Object.values(runner.stats().active).some((n) => n > 0)) await new Promise((ok) => setTimeout(ok, 50));
+    officeCtl.exit(code);
+  }
 
   function validate(body, { partial = false } = {}) {
     const agents = new Set(listAgents().map((a) => a.name));
@@ -313,8 +323,26 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
       return send(res, 200, db.getTask(id));
     }
 
+    if (method === 'GET' && url.pathname === '/api/office') return send(res, 200, officeInfo());
+    if (method === 'POST' && (r = m(/^\/api\/office\/(restart|stop)$/))) {
+      const restart = r[1] === 'restart';
+      if (!(restart ? officeCtl.canRestart : officeCtl.canStop)) {
+        return send(res, 409, { error: officeCtl.launcher === 'docker' ? 'En Docker la oficina se detiene desde Docker Desktop' : 'La oficina no se abrió con su lanzador: ciérrala y ábrela con iniciar-oficina.cmd' });
+      }
+      if (closing) return send(res, 409, { error: 'La oficina ya se está cerrando' });
+      const body = await readJson(req);
+      const busy = busyTasks();
+      if (busy && body.confirm !== true) return send(res, 409, { error: `Hay ${busy} misión(es) en curso o en espera: se cancelarán y volverán al Hangar`, needsConfirm: true, busy });
+      closing = true;
+      db.audit(`office.${r[1]}`, null, busy ? `${busy} misiones canceladas` : '');
+      logger.warn(restart ? 'Reinicio pedido desde la web' : 'Detención pedida desde la web');
+      res.on('close', () => closeOffice(restart ? EXIT_RESTART : EXIT_STOP)); // cuando la respuesta ya salió
+      res.setHeader('Connection', 'close');
+      return send(res, 202, officeInfo());
+    }
     if (method === 'GET' && url.pathname === '/api/state') {
       return send(res, 200, {
+        office: officeInfo(),
         tasks: db.listTasks(), agents: listAgents(), projects: listProjects(), stats: runner.stats(),
         engines_off: db.disabledEngines(), servers: publicServers(),
         settings: db.settings(), providers: publicProviders(providers), templates: TEMPLATES, schedules: db.schedules(), costs: costs(),
@@ -1081,7 +1109,7 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { // vale en Windows y en Linux (Docker)
-  const { server, scheduler, logger, refreshDown, purgeOldTrash } = createApp({ logger: createLogger({ echo: true }) });
+  const { server, scheduler, logger, refreshDown, purgeOldTrash } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
   server.listen(config.port, config.host, () => {
     scheduler.start();
     purgeOldTrash().catch((e) => logger.warn(`Papelera: ${e.message}`)); setInterval(() => purgeOldTrash().catch(() => {}), 6 * 3600_000).unref();
@@ -1094,5 +1122,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     telegramFromEnv({ api: local, logger })?.start();
     logger.info(`Servidor iniciado en http://${config.host}:${config.port}`);
     console.log(`Oficina virtual en http://${config.host}:${config.port}`);
+    if (process.connected) process.send('ready'); // el lanzador sabe así que el arranque fue bien
   });
 }
