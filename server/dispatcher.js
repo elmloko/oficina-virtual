@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 
 export const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const STOP = new Set('de la el los las un una unos unas y o a en con por para que se su sus al del lo le les es son ser esta este esto estos estas como mas muy sin sobre entre hay ya no si me mi tu nuestro quiero necesito favor hacer haz crear crea revisar revisa'.split(' '));
-const tokens = (s) => norm(s).split(/[^a-z0-9+#]+/).filter((t) => t.length >= 3 && !STOP.has(t));
+export const tokens = (s) => norm(s).split(/[^a-z0-9+#]+/).filter((t) => t.length >= 3 && !STOP.has(t));
 
 /** Palabras que delatan cada especialidad (sin acentos; se comparan por raíz de 5 letras). */
 export const HINTS = {
@@ -141,18 +141,18 @@ export function parseDecision(text) {
 }
 
 /** Pregunta a `claude -p` (modelo rápido, sin herramientas). Devuelve el texto de respuesta. */
-export function askClaude(prompt, { spawnFn = spawn, env = process.env, timeoutMs = 45_000 } = {}) {
+export function askClaude(prompt, { spawnFn = spawn, env = process.env, timeoutMs = 45_000, model = 'haiku', args = [] } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawnFn('claude', ['-p', '--output-format', 'json', '--model', 'haiku', '--permission-mode', 'plan', '--no-session-persistence'],
+    const child = spawnFn('claude', ['-p', '--output-format', 'json', '--model', model, '--permission-mode', 'plan', '--no-session-persistence', ...args],
       { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('El despachador tardó demasiado')); }, timeoutMs);
+    const timer = setTimeout(() => { child.kill(); reject(new Error('Claude tardó demasiado en responder')); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0 && !out) return reject(new Error(`claude terminó con código ${code}`));
-      try { const j = JSON.parse(out); resolve(typeof j.result === 'string' ? j.result : out); } catch { resolve(out); }
+      try { const j = JSON.parse(out); if (j.is_error) return reject(new Error(`Claude: ${String(j.result ?? 'error').slice(0, 200)}`)); resolve(typeof j.result === 'string' ? j.result : out); } catch { resolve(out); }
     });
     child.stdin.end(prompt);
   });

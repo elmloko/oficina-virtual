@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { config } from './config.js';
+import { meetingStore } from './meetings.js';
 
 export const STATUSES = ['backlog', 'queued', 'running', 'review', 'done', 'failed'];
 
@@ -377,5 +378,7 @@ export function openDb(file = config.dbFile) {
       return this.getSchedule(id);
     },
     deleteSchedule: (id) => q.delSchedule.run(id).changes > 0,
+
+    meetings: meetingStore(db),
   };
 }

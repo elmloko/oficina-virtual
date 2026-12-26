@@ -18,7 +18,7 @@ import { OLLAMA_MODELS } from './router.js';
 import { pickDefault, benchCandidates, runBenchmark, mergeBench, recommend, chatModels, listLmStudio, measureLmStudio } from './ollama-models.js';
 import { freemem } from 'node:os';
 import { spawn as spawnProc, execFile } from 'node:child_process';
-import { loadProviders, publicProviders, knownProviders, testProvider, MODEL_RE } from './providers.js';
+import { loadProviders, publicProviders, knownProviders, testProvider, chat, secretEnvNames, MODEL_RE } from './providers.js';
 import { createLogger } from './logger.js';
 import { classify, needsApproval, runSsh, runSsh2, passVar, encodePass, decodePass } from './infra.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -33,6 +33,10 @@ import { pathToFileURL } from 'node:url';
 export const TRASH_DAYS = Math.max(1, Number(process.env.TRASH_DAYS) || 30);
 import { telegramFromEnv } from './telegram.js';
 import { createDispatcher, askClaude } from './dispatcher.js';
+import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
+import { KINDS } from './meeting-notes.js';
+import { createVoiceModels } from './voice-models.js';
+import { createAudioStore } from './meeting-audio.js';
 import { checkUpload, saveFile, readStored, removeFile, removeTaskDir, isImage, extOf, MAX_FILE_BYTES, MAX_FILES_PER_TASK, MAX_TOTAL_BYTES } from './attachments.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -112,7 +116,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -163,6 +167,29 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
   const runner = createRunner(db, emit, { attachmentsDir, ...runnerOpts, providers, logger });
   dispatcher ??= createDispatcher({ listAgents, agentsDir: config.agentsDir, logger, ask: (p) => askClaude(p, { spawnFn: runnerOpts.spawnFn }) });
   const scheduler = createScheduler({ db, runner, emit, now, logger });
+  voiceModels ??= createVoiceModels(config.voiceModelsDir, { onProgress: (models) => broadcast({ type: 'meeting-models', models }) });
+  // Motores que pueden escribir las notas de una reunión: Claude Code y los proveedores de chat activos.
+  const noteEngines = () => [
+    ...(db.disabledEngines().includes('claude') ? [] : [{ id: 'claude', label: 'Claude', kind: 'claude', local: false }]),
+    ...publicProviders(providers).map((p) => ({ id: p.name, label: p.name === 'lmstudio' ? 'LM Studio' : p.name, kind: p.local ? 'local' : 'api', local: p.local })),
+  ];
+  const askForNotes = (engine) => async (system, prompt) => {
+    const model = db.engineModels()[engine];
+    if (engine === 'claude') {
+      const env = { ...process.env };
+      for (const k of Object.keys(env)) if (secretEnvNames().includes(k) || /^(SERVER_PASS_|VAULT_)/.test(k)) delete env[k];
+      return askClaude(prompt, { spawnFn: runnerOpts.spawnFn, env, model: model || 'sonnet', timeoutMs: 6 * 60_000, args: ['--tools', '', '--strict-mcp-config', '--system-prompt', system] }); // sin herramientas: solo lee y escribe texto
+    }
+    const p = providers[engine];
+    if (!p) throw new Error('Ese motor ya no está disponible');
+    let use = model || p.model;
+    if (engine === 'lmstudio') {
+      const have = await listLmStudio({ url: p.baseUrl }).catch(() => { throw new Error('LM Studio no responde: enciende su servidor en Sistema → Motores y modelos'); });
+      use = (have.find((m) => m.name === use) ?? have.find((m) => m.state === 'loaded') ?? have[0])?.name ?? use;
+    }
+    return (await chat(p, { model: use, system, prompt, signal: AbortSignal.timeout(20 * 60_000) })).text;
+  };
+  const meetings = createMeetings({ audio: createAudioStore(meetingsDir), engines: noteEngines, askFor: askNotes ?? askForNotes, store: db.meetings, models: voiceModels, modelsDir: config.voiceModelsDir, broadcast, logger, workerFn: voiceWorkerFn });
   logger.subscribe((entry) => broadcast({ type: 'log', entry }));
   const publicDir = resolve(config.root, 'public');
 
@@ -1047,6 +1074,41 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
       }
     }
 
+    // --- reuniones (micrófono → texto con quién habla) ---
+    if (url.pathname.startsWith('/api/meetings')) {
+      try {
+        if (url.pathname === '/api/meetings' && method === 'GET') return send(res, 200, { meetings: meetings.list(), models: voiceModels.status(), engines: noteEngines(), kinds: KINDS.map(({ id, label, extra }) => ({ id, label, extra })) });
+        if (url.pathname === '/api/meetings' && method === 'POST') {
+          const { title } = await readJson(req);
+          meetings.warm();
+          return send(res, 201, meetings.create(title));
+        }
+        if (url.pathname === '/api/meetings/search' && method === 'GET') return send(res, 200, meetings.search(url.searchParams.get('q')));
+        if (url.pathname === '/api/meetings/chat') {
+          const scope = url.searchParams.get('scope') ?? '';
+          if (method === 'GET') return send(res, 200, meetings.chat(scope));
+          if (method === 'DELETE') return send(res, 200, meetings.clearChat(scope));
+          if (method === 'POST') { const b = await readJson(req); return send(res, 202, meetings.ask(scope, b.question, b.engine)); }
+        }
+        if (url.pathname === '/api/meetings/models' && method === 'POST') { voiceModels.download(); return send(res, 202, voiceModels.status()); }
+        if ((r = m(/^\/api\/meetings\/(\d+)\/lines\/(\d+)$/)) && method === 'PATCH') return send(res, 200, meetings.updateLine(Number(r[1]), Number(r[2]), await readJson(req)));
+        if ((r = m(/^\/api\/meetings\/(\d+)(?:\/(audio|stop|recount|notes|translations))?$/))) {
+          const id = Number(r[1]);
+          if (r[2] === 'audio' && method === 'POST' && url.searchParams.get('file') === '1') return send(res, 200, await meetings.feed(id, Number(url.searchParams.get('offset') ?? NaN), await readRaw(req, MAX_AUDIO_BYTES)));
+          if (r[2] === 'audio' && method === 'POST') return send(res, 200, meetings.audio(id, Number(url.searchParams.get('offset') ?? NaN), await readRaw(req, MAX_AUDIO_BYTES), url.searchParams.get('src') ?? ''));
+          if (r[2] === 'audio' && method === 'GET') return meetings.serveAudio(req, res, id);
+          if (r[2] === 'audio' && method === 'DELETE') return send(res, 200, meetings.removeAudio(id));
+          if (r[2] === 'notes' && method === 'POST') { const b = await readJson(req); return send(res, 202, meetings.summarize(id, b.engine, { type: b.type, focus: b.focus })); }
+          if (r[2] === 'translations' && method === 'POST') return send(res, 200, meetings.translated(id, (await readJson(req)).items));
+          if (r[2] === 'stop' && method === 'POST') return send(res, 200, await meetings.stop(id, (await readJson(req)).speakers ?? null));
+          if (r[2] === 'recount' && method === 'POST') return send(res, 200, meetings.recount(id, (await readJson(req)).speakers ?? null));
+          if (!r[2] && method === 'GET') return send(res, 200, meetings.get(id));
+          if (!r[2] && method === 'PATCH') return send(res, 200, meetings.update(id, await readJson(req)));
+          if (!r[2] && method === 'DELETE') { meetings.remove(id); return send(res, 200, { ok: true }); }
+        }
+      } catch (e) { return send(res, e.status ?? 400, { error: e.message }); }
+    }
+
     // --- rutinas ---
     if (method === 'GET' && url.pathname === '/api/schedules') return send(res, 200, db.schedules());
     if (method === 'POST' && url.pathname === '/api/schedules') {
@@ -1105,7 +1167,7 @@ export function createApp({ db = openDb(), lmsCtl = defaultLmsCtl, runnerOpts = 
     return runner.down();
   }
 
-  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash };
+  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, meetings };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { // vale en Windows y en Linux (Docker)

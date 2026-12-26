@@ -1276,6 +1276,7 @@ function setupForms() {
   for (const d of document.querySelectorAll('dialog:not(#confirm-dialog):not(#approval-dialog)')) {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
   }
+  $('#meet-btn').onclick = () => window.open('/reunion.html', '_blank');
   $('#new-btn').onclick = () => { refreshModels(); openTaskDialog((f) => { syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
   $('#obj-btn').onclick = () => openObjDialog();
   // pantalla completa de toda la oficina; el estado se sincroniza también si se sale con Esc
@@ -2826,6 +2827,14 @@ setupForms();
 showView('office');
 office.start();
 connect();
+// Tarea que llega de una reunión (botón 🤖): abre «Nueva misión» ya escrita; no se crea nada hasta que la confirmes.
+if (location.hash.startsWith('#mision=')) {
+  try {
+    const { title, description } = JSON.parse(decodeURIComponent(location.hash.slice(8)));
+    openTaskDialog((f) => { f.title.value = String(title ?? '').slice(0, 200); f.description.value = String(description ?? ''); state.syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); });
+  } catch { toast('No se pudo leer la tarea de la reunión'); }
+  history.replaceState(null, '', location.pathname + location.search); // al recargar no se vuelve a abrir
+}
 setInterval(() => refreshState().catch(() => {}), 5000);
 setInterval(() => refreshModels(), 10_000); // la cabecera muestra si LM Studio está activo, en cualquier vista
 window.__office = { state, office }; // depuración desde la consola

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reuniones · Oficina Virtual</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath fill=%27%23ffd84a%27 d=%27M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/reunion.css">
+</head>
+<body>
+  <header class="mt-head">
+    <h1>🎙 REUNIONES <small>escucha, anota y recuerda por ti</small></h1>
+    <a href="/">Ir a la oficina</a>
+  </header>
+
+  <div class="mt-body">
+    <aside class="mt-list" aria-label="Reuniones guardadas">
+      <button id="start-side" class="primary" type="button" title="Empieza ahora mismo una reunión nueva">● Escuchar ahora</button>
+      <nav class="mt-nav" aria-label="Secciones">
+        <button id="home-open" type="button">🏠 Inicio</button>
+        <button id="ask-open" type="button">💬 Preguntar</button>
+      </nav>
+      <input id="search" type="search" maxlength="200" placeholder="Buscar en todo ( / )" aria-label="Buscar en todas las reuniones">
+      <div id="list"></div>
+    </aside>
+
+    <main class="mt-main">
+      <p id="error" class="mt-error" role="alert"></p>
+
+      <section id="live" class="mt-live" aria-label="Reunión en curso" hidden>
+        <span class="mt-rec-dot" aria-hidden="true"></span>
+        <span id="time" class="mt-time">00:00</span>
+        <span id="level" class="mt-wave" aria-hidden="true"></span>
+        <span id="status" role="status"></span>
+        <button id="live-go" type="button">Volver a la reunión</button>
+        <span class="mt-actions">
+          <button id="mark" type="button" title="Anota este minuto en tus apuntes (tecla M)">★ Marcar</button>
+          <button id="pc-add" type="button" title="Añade el sonido de la llamada">+ Oír la PC</button>
+          <button id="float" type="button" title="Ventana pequeña siempre visible con lo que se está diciendo">⧉ Flotante</button>
+          <button id="pause" type="button">Pausar</button>
+          <button id="stop" class="danger" type="button">■ Terminar</button>
+        </span>
+      </section>
+      <section id="importing" class="mt-live" aria-label="Archivo que se está leyendo" hidden>
+        <span id="import-text" role="status"></span>
+        <progress id="import-bar" max="100" value="0" aria-label="Avance"></progress>
+        <button id="import-stop" type="button">Detener</button>
+      </section>
+
+      <section id="setup" class="panel" hidden>
+        <h2>Prepara la transcripción</h2>
+        <p>La primera vez hay que descargar los modelos de voz (unos 700 MB). Después funciona sin internet y el audio no sale de este equipo.</p>
+        <button id="download" class="primary" type="button">Descargar modelos</button>
+        <div id="dl" hidden><progress id="dl-bar" max="100" value="0" aria-label="Descarga de los modelos"></progress> <span id="dl-text"></span></div>
+      </section>
+
+      <section id="home" hidden>
+        <div class="mt-bridge"><canvas id="home-scene" aria-hidden="true"></canvas><p>Sala de reuniones <b>Nave Concordia</b></p></div>
+        <div class="mt-hero" id="drop">
+          <button id="start-new" class="mt-mic" type="button"><span aria-hidden="true">🎙</span>Empezar a escuchar</button>
+          <div>
+            <h2>¿Qué reunión toca hoy?</h2>
+            <p class="muted">Deja esta pestaña abierta y el micrófono cerca de quienes hablan. Avisa a los participantes de que se está grabando y transcribiendo.</p>
+            <label class="mt-check"><input class="pc-toggle" type="checkbox"> Oír también la PC (Zoom, Meet, Teams, videos…)</label>
+            <p id="pc-help" class="hint" hidden>Chrome te pedirá qué compartir: elige <b>Pantalla completa</b> y activa <b>Compartir también el audio del sistema</b>. Si la llamada está en una pestaña, puedes elegir solo esa pestaña. La imagen no se graba ni se guarda.</p>
+            <label class="mt-check"><input class="tr-toggle" type="checkbox"> Traducir al español lo que se diga en otro idioma</label>
+            <label class="mt-check"><input class="auto-toggle" type="checkbox"> Crear el resumen y las tareas al terminar</label>
+            <p class="mt-import">¿Ya la tienes grabada? <button id="import" type="button">↥ Importar audio o video</button> <span class="muted">o suelta el archivo aquí</span></p>
+            <input id="import-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.ogg,.opus,.wav" hidden>
+          </div>
+        </div>
+        <div class="mt-home-cols">
+          <section aria-labelledby="todo-title">
+            <div class="mt-sec-head"><h2 id="todo-title">Tareas pendientes</h2><select id="todo-who" aria-label="Ver las tareas de"></select></div>
+            <div id="todo"></div>
+          </section>
+          <section aria-labelledby="recent-title">
+            <div class="mt-sec-head"><h2 id="recent-title">Últimas reuniones</h2></div>
+            <div id="recent"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="ask-all" hidden></section>
+
+      <section id="meeting" hidden>
+        <div class="mt-title">
+          <input id="title" maxlength="120" aria-label="Título de la reunión">
+          <span class="mt-actions">
+            <button id="rec" type="button">● Seguir escuchando</button>
+            <button id="finish" type="button">■ Dar por terminada</button>
+            <button id="copy" type="button">Copiar</button>
+            <details id="menu" class="mt-menu">
+              <summary title="Más opciones" aria-label="Más opciones">⋯</summary>
+              <div>
+                <button id="export" type="button">Descargar en .md</button>
+                <a id="audio-get" download>Descargar el audio (.wav)</a>
+                <button id="audio-del" type="button">Borrar solo el audio</button>
+                <button id="delete" type="button">Borrar la reunión</button>
+              </div>
+            </details>
+          </span>
+        </div>
+        <div class="mt-meta">
+          <span id="meta"></span>
+          <label>📁 <input id="folder" maxlength="60" list="folders" placeholder="Sin carpeta" aria-label="Carpeta"></label>
+          <datalist id="folders"></datalist>
+        </div>
+        <div class="mt-tabs">
+          <div role="tablist" aria-label="Contenido de la reunión">
+            <button id="tab-notes" role="tab" type="button" aria-controls="notes">Resumen y tareas</button>
+            <button id="tab-lines" role="tab" type="button" aria-controls="lines">Transcripción</button>
+            <button id="tab-ask" role="tab" type="button" aria-controls="ask">Preguntar</button>
+          </div>
+          <span id="tr-status" class="muted" role="status"></span>
+          <button id="tr-get" type="button" hidden></button>
+          <label class="mt-tr"><input class="tr-toggle" type="checkbox"> Traducir al español</label>
+        </div>
+        <div class="mt-cols">
+          <div id="lines" class="mt-lines" role="tabpanel" aria-labelledby="tab-lines" tabindex="0"></div>
+          <div id="notes" class="mt-lines" role="tabpanel" aria-labelledby="tab-notes" tabindex="0" hidden>
+            <details id="make-box">
+              <summary id="make-title"></summary>
+              <form id="make">
+                <label>Tipo de reunión <select id="kind"></select></label>
+                <label>Lo escribe <select id="engine"></select></label>
+                <label class="wide">¿Algo en especial que quieras destacar? <input id="focus" maxlength="500" placeholder="Opcional. Ej.: plazos y costos"></label>
+                <p id="kind-hint" class="hint wide"></p>
+                <button id="make-btn" class="primary"></button>
+                <label class="mt-check"><input class="auto-toggle" type="checkbox"> Hacerlo siempre al terminar</label>
+                <p id="engine-hint" class="hint wide"></p>
+              </form>
+            </details>
+            <p id="make-status" role="status"></p>
+            <div id="digest"></div>
+          </div>
+          <div id="ask" class="mt-ask" role="tabpanel" aria-labelledby="tab-ask" hidden>
+            <div id="chat">
+              <div class="mt-chat-head">
+                <label id="scope-box">Preguntar a <select id="scope"></select></label>
+                <label>Responde <select id="ask-engine"></select></label>
+                <button id="chat-clear" type="button">Vaciar conversación</button>
+              </div>
+              <div id="chat-log" role="log" aria-label="Conversación" tabindex="0"></div>
+              <div id="chips" class="mt-chips" aria-label="Preguntas rápidas"></div>
+              <form id="chat-form">
+                <textarea id="question" rows="2" maxlength="2000" aria-label="Tu pregunta" placeholder="¿Qué quedó pendiente? ¿Quién quedó en llamar?"></textarea>
+                <button class="primary">Preguntar</button>
+              </form>
+              <p id="chat-hint" class="hint"></p>
+            </div>
+          </div>
+          <aside class="mt-people">
+            <section>
+              <h2>Voces</h2>
+              <canvas id="room-scene" aria-hidden="true"></canvas>
+              <div id="people"></div>
+              <form id="recount">
+                <label for="count">¿Salieron personas de más o de menos?</label>
+                <div><input id="count" type="number" min="1" max="12" placeholder="¿Cuántas?" aria-label="Cuántas personas hablaron"> <button>Separar de nuevo</button></div>
+              </form>
+            </section>
+            <section class="mt-own">
+              <h2>Mis apuntes</h2>
+              <textarea id="own" maxlength="50000" aria-label="Mis apuntes" placeholder="Escribe lo que quieras recordar. También se usa para el resumen."></textarea>
+            </section>
+          </aside>
+        </div>
+        <div id="player" class="mt-player" role="group" aria-label="Grabación" hidden>
+          <button id="pl-back" type="button" title="Retroceder 10 segundos (←)" aria-label="Retroceder 10 segundos">↺10</button>
+          <button id="pl-play" class="primary" type="button" title="Reproducir o pausar (barra espaciadora)" aria-label="Reproducir">▶</button>
+          <button id="pl-fwd" type="button" title="Avanzar 10 segundos (→)" aria-label="Avanzar 10 segundos">10↻</button>
+          <span id="pl-time" class="mt-time">00:00</span>
+          <div id="pl-track" class="mt-track"><div id="pl-spans" aria-hidden="true"></div><i id="pl-head" aria-hidden="true"></i><input id="pl-seek" type="range" min="0" step="1" value="0" aria-label="Momento de la grabación"></div>
+          <span id="pl-total" class="muted"></span>
+          <select id="pl-speed" aria-label="Velocidad"><option value="1">1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2×</option></select>
+          <audio id="audio" preload="metadata"></audio>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="crew-pick" aria-labelledby="crew-title">
+    <div class="modal-head"><h2 id="crew-title"></h2><form method="dialog"><button class="icon-btn" aria-label="Cerrar">✕</button></form></div>
+    <p id="crew-hint" class="hint"></p>
+    <div id="crew-grid"></div>
+  </dialog>
+  <script type="module" src="/reunion.js"></script>
+</body>
+</html>
