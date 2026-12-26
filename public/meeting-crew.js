@@ -1,76 +1,141 @@
-// Tripulación de las reuniones: doce personajes originales en pixel-art y la sala de la nave donde se sientan.
-// Cada voz recibe uno; quien ya tiene nombre conserva el suyo en todas las reuniones.
+// Retratos estáticos de Reuniones en una cuadrícula de 20 × 20.
 const SIZE = 20;
-const E = '#12131c'; // ojos y bocas
+const ink = '#131421', steel = '#535e7a', white = '#fff9ea', silver = '#b1c5da';
+const gold = '#ffcc55', brown = '#633923', sand = '#c0864d', skin = '#ffcf99';
 
-const eyes = (r, p, y, xs, col = E, w = 1) => { for (const x of xs) r(x, p.blink ? y + 1 : y, w, p.blink ? 1 : 2, col); };
-const mouth = (r, p, x, y, w, col = E) => r(x, y, w, p.talk ? 2 : 1, col);
-const body = (r, col, dark, trim) => { r(4, 15, 12, 1, col); r(2, 16, 16, 4, col); r(2, 17, 1, 3, dark); r(17, 17, 1, 3, dark); r(8, 15, 4, 5, dark); r(9, 15, 2, 5, trim); };
+// Refleja detalles de los cascos y las caras alrededor del eje central.
+function pair(r, x, y, w, h, color) {
+  r(x, y, w, h, color);
+  r(SIZE - x - w, y, w, h, color);
+}
+function suit(r, coat, shirt) {
+  r(4, 14, 12, 6, coat);
+  pair(r, 2, 16, 2, 4, coat);
+  r(7, 14, 6, 6, shirt);
+  r(8, 13, 4, 3, '#d88d62');
+  r(9, 16, 2, 1, '#d88d62');
+}
+function face(r, hair, light) {
+  r(4, 2, 12, 10, hair); r(6, 1, 8, 2, hair);
+  r(5, 5, 10, 8, skin); r(7, 13, 6, 1, skin);
+  r(5, 5, 10, 1, '#eaa169'); r(6, 2, 5, 1, light);
+  pair(r, 6, 7, 2, 1, hair); pair(r, 7, 8, 1, 2, ink);
+  pair(r, 5, 10, 2, 1, '#ffab7e'); r(9, 12, 2, 1, brown);
+}
+function blade(r, color) {
+  r(0, 4, 3, 13, color); r(1, 4, 1, 13, white);
+  r(0, 17, 3, 3, steel); r(0, 18, 3, 1, silver);
+}
 
 export const CREW = [
-  { id: 'brisa', name: 'Capitana Brisa', role: 'Manda la nave', draw(r, p) {
-    body(r, '#e0604a', '#a03c30', '#ffe2a0'); r(8, 13, 4, 2, '#7a4a30');
-    r(5, 4, 10, 9, '#9c6240'); r(4, 1, 11, 4, '#f2f0f8'); r(3, 3, 3, 6, '#f2f0f8'); r(14, 2, 2, 4, '#cfcbe0'); r(4, 9, 1, 2, '#ffd060'); r(15, 9, 1, 2, '#ffd060');
-    eyes(r, p, 7, [7, 12]); mouth(r, p, 8, 11, 4, '#5c2a22');
+  { id: 'vader', name: 'Darth Vader', role: 'Lord Sith', draw(r) {
+    suit(r, ink, steel); r(7, 13, 6, 4, ink);
+    r(5, 1, 10, 13, ink); r(7, 0, 6, 2, ink);
+    pair(r, 3, 3, 3, 11, ink); pair(r, 2, 9, 2, 6, ink); pair(r, 1, 12, 2, 3, ink);
+    r(6, 2, 3, 1, steel); r(5, 3, 1, 2, steel); r(10, 0, 1, 6, '#343e55');
+    pair(r, 4, 6, 5, 1, steel); pair(r, 6, 7, 3, 2, '#692536');
+    pair(r, 5, 9, 3, 1, steel); pair(r, 4, 10, 1, 4, steel);
+    r(9, 8, 2, 2, silver);
+    for (let i = 0; i < 4; i++) pair(r, 9 - i, 10 + i, 1, 1, steel);
+    r(9, 12, 1, 2, steel); r(11, 12, 1, 2, steel); pair(r, 6, 14, 1, 1, silver);
+    r(8, 17, 2, 1, '#ff464e'); r(11, 17, 1, 1, '#4ffab4'); blade(r, '#ff3547');
   } },
-  { id: 'musgo', name: 'Doctora Musgo', role: 'Cultiva ideas', draw(r, p) {
-    body(r, '#e8ecf0', '#b0bac8', '#58b878'); r(6, 7, 8, 8, '#f0dcc0');
-    r(6, 0, 8, 2, '#b8448a'); r(3, 2, 14, 2, '#b8448a'); r(1, 4, 18, 3, '#b8448a'); r(2, 7, 16, 1, '#7c2c60'); r(5, 3, 3, 2, '#ffd8ec'); r(12, 1, 2, 2, '#ffd8ec'); r(14, 5, 2, 1, '#ffd8ec');
-    eyes(r, p, 9, [8, 11]); mouth(r, p, 9, 12, 2); r(6, 11, 1, 1, '#f0a0a0'); r(13, 11, 1, 1, '#f0a0a0');
+  { id: 'leia', name: 'Leia Organa', role: 'Princesa de Alderaan', draw(r) {
+    suit(r, white, silver); face(r, '#44283a', brown);
+    r(9, 4, 2, 2, skin); pair(r, 5, 5, 3, 1, '#44283a');
+    pair(r, 1, 5, 4, 8, '#44283a'); pair(r, 0, 7, 2, 4, '#44283a');
+    pair(r, 2, 6, 2, 1, '#92513b'); pair(r, 1, 7, 1, 3, brown);
+    pair(r, 3, 8, 1, 3, brown); r(7, 15, 6, 3, white); r(9, 12, 3, 1, '#b23d52');
   } },
-  { id: 'marea', name: 'Marea', role: 'Navegante de tres ojos', draw(r, p) {
-    body(r, '#2c4c94', '#1c3064', '#8cf0e0'); r(8, 13, 4, 2, '#28a0a0');
-    r(5, 3, 10, 10, '#48ccc4'); r(9, 0, 2, 3, '#f0788c'); r(8, 1, 4, 1, '#f0788c'); r(2, 5, 3, 5, '#f0788c'); r(15, 5, 3, 5, '#f0788c'); r(3, 6, 2, 3, '#c04c68'); r(15, 6, 2, 3, '#c04c68');
-    eyes(r, p, 7, [6, 12], '#12304a', 2); eyes(r, p, 4, [9], '#12304a', 2); mouth(r, p, 8, 11, 4, '#12304a');
+  { id: 'yoda', name: 'Yoda', role: 'Maestro Jedi', draw(r) {
+    suit(r, '#e6c695', brown); r(7, 14, 6, 2, brown);
+    const green = '#9ccc68', moss = '#558052';
+    r(5, 4, 10, 9, green); r(7, 3, 6, 1, green); r(7, 13, 6, 2, moss);
+    for (let i = 0; i < 5; i++) pair(r, i, 5 + i, 1, 2 + i % 2, green);
+    pair(r, 2, 7, 3, 2, green); pair(r, 3, 8, 2, 1, moss);
+    r(8, 5, 4, 1, moss); pair(r, 5, 7, 3, 1, moss);
+    pair(r, 6, 8, 3, 2, white); pair(r, 7, 8, 2, 2, ink);
+    r(9, 10, 2, 1, moss); r(8, 12, 4, 1, ink); blade(r, '#58ed74');
   } },
-  { id: 'chispa', name: 'Chispa', role: 'Zorra mecánica', draw(r, p) {
-    body(r, '#5a7a3c', '#3c5428', '#e8c060'); r(8, 13, 4, 2, '#fff0dc');
-    r(3, 1, 3, 5, '#e88838'); r(14, 1, 3, 5, '#e88838'); r(4, 3, 1, 2, '#4a2418'); r(15, 3, 1, 2, '#4a2418'); r(4, 5, 12, 7, '#e88838'); r(4, 10, 4, 2, '#fff0dc'); r(12, 10, 4, 2, '#fff0dc'); r(7, 10, 6, 4, '#fff0dc');
-    r(5, 4, 10, 2, '#4a5468'); r(6, 4, 3, 2, '#8ce8ff'); r(11, 4, 3, 2, '#8ce8ff');
-    eyes(r, p, 7, [6, 13]); r(9, 10, 2, 1, E); mouth(r, p, 9, 12, 2);
+  { id: 'luke', name: 'Luke Skywalker', role: 'Caballero Jedi', draw(r) {
+    suit(r, '#eee1bf', white); face(r, '#bc7339', gold);
+    r(5, 3, 9, 2, gold); r(4, 4, 4, 2, gold); r(8, 4, 2, 3, gold);
+    r(11, 5, 2, 1, gold); pair(r, 7, 9, 1, 1, '#307eb8');
+    r(12, 15, 1, 2, sand); r(10, 17, 2, 1, sand); r(9, 18, 1, 2, sand);
+    blade(r, '#39caff');
   } },
-  { id: 'cobalto', name: 'Cobalto', role: 'Paseante espacial', draw(r, p) {
-    body(r, '#3c68d8', '#2444a0', '#ffffff'); r(2, 16, 2, 1, '#ffb040'); r(16, 16, 2, 1, '#ffb040');
-    r(5, 1, 10, 14, '#dce8ff'); r(3, 3, 14, 10, '#dce8ff'); r(5, 3, 10, 10, '#223054'); r(6, 5, 8, 8, '#e8b48c'); r(6, 4, 8, 2, '#382018'); r(13, 3, 1, 3, '#8cb4ff'); r(12, 3, 2, 1, '#8cb4ff');
-    eyes(r, p, 7, [8, 11]); mouth(r, p, 8, 11, 4, '#8a4038');
+  { id: 'r2d2', name: 'R2-D2', role: 'Droide astromecánico', draw(r) {
+    const blue = '#244ed0';
+    r(4, 4, 12, 16, silver); r(6, 2, 8, 2, silver); r(8, 1, 4, 1, blue);
+    r(3, 6, 14, 5, silver); r(3, 8, 14, 2, blue); pair(r, 4, 4, 2, 3, blue);
+    r(7, 3, 6, 5, blue); r(8, 4, 4, 3, ink); r(8, 4, 1, 1, white);
+    r(11, 8, 2, 2, '#ff483e'); r(14, 8, 2, 2, ink);
+    r(4, 11, 12, 9, white); pair(r, 1, 11, 2, 9, white); pair(r, 2, 13, 1, 5, blue);
+    pair(r, 5, 12, 1, 7, silver); r(7, 12, 6, 1, blue); r(7, 14, 6, 1, blue);
+    r(8, 16, 4, 4, blue); r(9, 17, 2, 2, steel);
   } },
-  { id: 'prisma', name: 'Prisma', role: 'Ser de cristal', draw(r, p) {
-    r(4, 16, 12, 4, '#4c3494'); r(2, 18, 16, 2, '#4c3494'); r(8, 14, 4, 6, '#8c6cf0');
-    r(9, 0, 2, 2, '#e0ccff'); r(7, 2, 6, 2, '#b898ff'); r(5, 4, 10, 6, '#9878f0'); r(6, 10, 8, 2, '#7c58d8'); r(8, 12, 4, 2, '#6844c0'); r(5, 4, 3, 5, '#cdb4ff'); r(13, 5, 2, 5, '#6844c0'); r(1, 11, 2, 4, '#e0ccff'); r(17, 11, 2, 4, '#e0ccff');
-    eyes(r, p, 6, [7, 12], '#ffffff'); mouth(r, p, 9, 10, 2, '#ffffff');
+  { id: 'han', name: 'Han Solo', role: 'Contrabandista', draw(r) {
+    suit(r, ink, white); face(r, brown, sand);
+    r(4, 3, 4, 4, brown); r(7, 4, 5, 2, brown); r(13, 5, 3, 2, brown);
+    r(5, 3, 3, 1, sand); r(11, 11, 1, 1, brown); r(4, 16, 2, 1, steel);
+    r(14, 16, 2, 1, steel); r(10, 17, 1, 3, silver);
   } },
-  { id: 'crater', name: 'Don Cráter', role: 'Roca con paciencia', draw(r, p) {
-    r(1, 14, 18, 6, '#6c6470'); r(3, 16, 3, 2, '#4c4654'); r(13, 17, 3, 2, '#4c4654'); r(9, 15, 1, 3, '#ff9838'); r(10, 17, 1, 3, '#ff9838');
-    r(3, 2, 14, 12, '#8c8490'); r(5, 1, 8, 1, '#8c8490'); r(3, 2, 4, 2, '#aca4b0'); r(13, 3, 3, 2, '#5c5664'); r(3, 11, 2, 3, '#5c5664'); r(8, 2, 1, 3, '#ff9838'); r(9, 4, 1, 1, '#ff9838');
-    r(5, 5, 4, 1, '#5c5664'); r(11, 5, 4, 1, '#5c5664'); eyes(r, p, 7, [6, 12], '#ffd060', 2); mouth(r, p, 7, 11, 6, '#38323c');
+  { id: 'chewie', name: 'Chewbacca', role: 'Copiloto wookiee', draw(r) {
+    r(4, 3, 12, 17, brown); r(6, 1, 8, 3, brown); pair(r, 2, 10, 2, 10, brown);
+    pair(r, 5, 4, 2, 4, sand); pair(r, 7, 2, 1, 4, sand);
+    pair(r, 3, 8, 2, 6, '#904c26'); pair(r, 5, 9, 1, 7, sand);
+    pair(r, 6, 7, 3, 2, ink); pair(r, 7, 7, 1, 1, white);
+    r(7, 9, 6, 5, sand); r(8, 9, 4, 2, ink); r(8, 12, 4, 1, ink);
+    pair(r, 8, 12, 1, 1, white);
+    for (let i = 0; i < 6; i++) {
+      r(14 - i * 2, 14 + i, 4, 1, ink); r(15 - i * 2, 14 + i, 1, 1, silver);
+    }
   } },
-  { id: 'cometa', name: 'Lía Cometa', role: 'Comunicaciones', draw(r, p) {
-    body(r, '#f0c040', '#b88820', '#ffffff'); r(8, 13, 4, 2, '#e0a080');
-    r(3, 2, 14, 12, '#f068a8'); r(5, 1, 9, 2, '#f068a8'); r(16, 0, 3, 5, '#ff98c8'); r(5, 5, 10, 8, '#ffd0b0'); r(5, 4, 6, 2, '#f068a8'); r(3, 7, 2, 4, '#38405c'); r(4, 11, 3, 1, '#38405c');
-    eyes(r, p, 7, [7, 12]); mouth(r, p, 8, 11, 4, '#c04860');
+  { id: 'c3po', name: 'C-3PO', role: 'Droide de protocolo', draw(r) {
+    suit(r, sand, gold); r(8, 14, 4, 3, brown);
+    r(5, 2, 10, 11, gold); r(7, 1, 6, 1, gold); r(7, 13, 6, 1, sand);
+    r(6, 3, 3, 1, white); pair(r, 3, 6, 2, 5, sand);
+    pair(r, 5, 6, 5, 4, brown); pair(r, 6, 7, 3, 2, '#fffa99');
+    pair(r, 7, 7, 1, 2, gold); r(8, 11, 4, 1, ink); r(7, 17, 6, 1, white);
   } },
-  { id: 'zumbo', name: 'Zumbo', role: 'Explorador alado', draw(r, p) {
-    r(0, 13, 5, 6, '#c8f0ff'); r(15, 13, 5, 6, '#c8f0ff'); r(4, 15, 12, 5, '#f0c838'); r(4, 17, 12, 1, '#38281c'); r(4, 19, 12, 1, '#38281c');
-    r(5, 0, 1, 4, '#38281c'); r(14, 0, 1, 4, '#38281c'); r(4, 0, 2, 1, '#f0c838'); r(14, 0, 2, 1, '#f0c838'); r(4, 4, 12, 10, '#f0c838'); r(6, 3, 8, 1, '#f0c838');
-    r(3, 6, 5, p.blink ? 2 : 5, '#583070'); r(12, 6, 5, p.blink ? 2 : 5, '#583070'); if (!p.blink) { r(4, 7, 2, 2, '#e0a8ff'); r(13, 7, 2, 2, '#e0a8ff'); } mouth(r, p, 8, 12, 4, '#38281c');
+  { id: 'obiwan', name: 'Obi-Wan Kenobi', role: 'Maestro Jedi', draw(r) {
+    suit(r, brown, '#f6dda6'); face(r, silver, white);
+    pair(r, 5, 9, 2, 5, silver); r(6, 11, 8, 4, silver); r(8, 15, 4, 1, white);
+    r(8, 11, 4, 1, white); r(9, 12, 2, 1, brown);
+    pair(r, 3, 3, 2, 12, brown); r(5, 1, 10, 2, brown); r(7, 0, 6, 1, brown);
+    blade(r, '#318bff');
   } },
-  { id: 'farol', name: 'Farol', role: 'Ilumina las dudas', draw(r, p) {
-    body(r, '#3c3058', '#281e40', '#e0b050'); r(7, 13, 6, 2, '#a07828');
-    r(9, 0, 2, 1, '#e0b050'); r(6, 1, 8, 1, '#a07828'); r(4, 2, 12, 2, '#e0b050'); r(4, 4, 12, 9, '#fff0b0'); r(6, 5, 8, 8, '#ffc850'); r(4, 4, 1, 9, '#a07828'); r(15, 4, 1, 9, '#a07828'); r(4, 12, 12, 1, '#a07828');
-    eyes(r, p, 6, [7, 12], '#7c3414'); mouth(r, p, 8, 9, 4, '#7c3414');
+  { id: 'rey', name: 'Rey', role: 'Jedi de Jakku', draw(r) {
+    suit(r, '#b09b80', white); face(r, brown, sand);
+    r(8, 0, 4, 2, brown); pair(r, 5, 5, 1, 6, brown);
+    for (let i = 0; i < 6; i++) r(12 - i, 14 + i, 3, 1, '#e8cca2');
+    blade(r, '#ffc72c');
   } },
-  { id: 'orbita', name: 'Abuelo Órbita', role: 'Lo recuerda todo', draw(r, p) {
-    body(r, '#388070', '#245448', '#f0d890');
-    r(5, 1, 10, 4, '#5868b0'); r(7, 0, 6, 1, '#5868b0'); r(7, 2, 3, 1, '#8c9ce0'); r(1, 5, 18, 1, '#f0d890'); r(5, 6, 10, 5, '#f0c0a0'); r(4, 9, 12, 6, '#e8e8f0'); r(6, 15, 8, 2, '#e8e8f0'); r(8, 17, 4, 1, '#c8c8d8'); r(8, 9, 4, 1, '#f0a890');
-    eyes(r, p, 7, [7, 12]); mouth(r, p, 8, 11, 4, '#8a4038');
+  { id: 'maul', name: 'Darth Maul', role: 'Guerrero Sith', draw(r) {
+    suit(r, ink, steel); face(r, ink, ink); r(5, 4, 10, 9, '#db303d');
+    pair(r, 4, 1, 2, 3, white); pair(r, 7, 0, 2, 2, white);
+    r(9, 3, 2, 5, ink); pair(r, 5, 5, 2, 2, ink); pair(r, 6, 7, 3, 3, ink);
+    pair(r, 7, 8, 2, 1, gold); pair(r, 5, 11, 2, 2, ink);
+    r(8, 11, 4, 5, ink); r(9, 12, 2, 1, white); blade(r, '#ff3547');
   } },
-  // va el último: también es quien responde en el chat, así que solo se reparte si no quedan otros
-  { id: 'tuerca', name: 'Tuerca', role: 'Robot de notas', draw(r, p) {
-    r(4, 15, 12, 5, '#c8662a'); r(6, 16, 8, 3, '#7c3a18'); r(7, 17, 2, 1, '#6ef0c0'); r(11, 17, 2, 1, '#ffd060'); r(8, 13, 4, 2, '#6a7080');
-    r(3, 4, 14, 9, '#f08a3c'); r(4, 5, 12, 7, '#18242e'); r(1, 7, 2, 3, '#9aa2b4'); r(17, 7, 2, 3, '#9aa2b4'); r(13, 1, 1, 3, '#9aa2b4'); r(12, 0, 3, 1, '#ff5a6a');
-    eyes(r, p, 7, [6, 12], '#6ef0c0', 2); mouth(r, p, 8, 10, 4, '#6ef0c0');
+  { id: 'bb8', name: 'BB-8', role: 'Droide de la Resistencia', draw(r) {
+    const orange = '#ff812b';
+    r(12, 0, 1, 5, steel); r(14, 2, 1, 4, silver);
+    r(6, 3, 8, 8, white); r(4, 5, 12, 6, white); r(4, 9, 12, 1, orange);
+    r(6, 4, 5, 5, steel); r(7, 5, 3, 3, ink); r(7, 5, 1, 1, white);
+    r(12, 7, 2, 2, ink); r(5, 11, 10, 1, silver);
+    r(4, 12, 12, 8, white); pair(r, 2, 14, 2, 6, orange);
+    r(7, 13, 6, 7, orange); r(6, 15, 8, 4, orange); r(8, 15, 4, 4, white);
+    r(9, 16, 2, 2, steel);
   } },
 ];
+
+// Conserva las preferencias guardadas con los identificadores anteriores.
+const legacy = new Map(Object.entries({
+  brisa: 'leia', musgo: 'yoda', marea: 'luke', chispa: 'chewie',
+  cobalto: 'vader', prisma: 'c3po', crater: 'maul', cometa: 'rey',
+  zumbo: 'bb8', farol: 'han', orbita: 'obiwan', tuerca: 'r2d2',
+}));
 export const crewById = (id) => CREW.find((c) => c.id === id) ?? CREW[0];
 
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
@@ -80,7 +145,7 @@ export const crewKey = (m, n) => (m.names?.[n] ? `n:${m.names[n].trim().toLowerC
 export function castCrew(m, speakers, chosen = {}) {
   const out = {}; const used = new Set();
   const take = (n, id) => { out[n] = id; used.add(id); };
-  for (const n of speakers) { const id = chosen[crewKey(m, n)]; if (CREW.some((c) => c.id === id)) take(n, id); }
+  for (const n of speakers) { const saved = chosen[crewKey(m, n)]; const id = legacy.get(saved) ?? saved; if (CREW.some((c) => c.id === id)) take(n, id); }
   const rest = speakers.filter((n) => !out[n]);
   for (const n of [...rest.filter((x) => m.names?.[x]), ...rest.filter((x) => !m.names?.[x])]) {
     const from = m.names?.[n] ? hash(crewKey(m, n)) : n - 1;
@@ -92,15 +157,14 @@ export function castCrew(m, speakers, chosen = {}) {
 
 // ---------- dibujo ----------
 const sprites = new Map(); const urls = new Map();
-function sprite(id, pose = {}) {
-  const key = `${id}|${!!pose.blink}|${!!pose.talk}`;
-  if (sprites.has(key)) return sprites.get(key);
+function sprite(id) {
+  if (sprites.has(id)) return sprites.get(id);
   const c = document.createElement('canvas'); c.width = c.height = SIZE + 2;
   const ctx = c.getContext('2d');
-  const paint = (dx, dy, only) => crewById(id).draw((x, y, w, h, col) => { ctx.fillStyle = only ?? col; ctx.fillRect(x + 1 + dx, y + 1 + dy, w, h); }, pose);
+  const paint = (dx, dy, only) => crewById(id).draw((x, y, w, h, col) => { ctx.fillStyle = only ?? col; ctx.fillRect(x + 1 + dx, y + 1 + dy, w, h); });
   for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) paint(dx, dy, '#080a12'); // contorno
   paint(0, 0);
-  sprites.set(key, c);
+  sprites.set(id, c);
   return c;
 }
 /** Retrato como imagen: se repite en cada intervención, así que se dibuja una sola vez. */
@@ -148,10 +212,8 @@ export function createScene(canvas, state, scale = 3) {
     const table = H - 13; const n = crew.length; const gap = Math.min(30, (W - 30) / Math.max(1, n));
     crew.forEach((c, i) => {
       const x = Math.round(mid + (i - (n - 1) / 2) * gap - 11);
-      const hop = c.talk && Math.sin(t * 9) > 0 ? 1 : 0;
-      const img = sprite(c.id, { blink: t > 0 && (t + i * 1.7) % 4.3 < 0.16, talk: c.talk && Math.sin(t * 13) > 0 });
-      ctx.drawImage(img, x, table - 20 - hop);
-      if (c.talk) { px(x + 8, table - 27 - hop, 7, 4, c.color); px(x + 10, table - 23 - hop, 2, 1, c.color); for (let d = 0; d < 3; d++) px(x + 9 + d * 2, table - 25 - hop, 1, 1, '#0b0f1a'); }
+      ctx.drawImage(sprite(c.id), x, table - 20);
+      if (c.talk) { px(x + 8, table - 27, 7, 4, c.color); px(x + 10, table - 23, 2, 1, c.color); for (let d = 0; d < 3; d++) px(x + 9 + d * 2, table - 25, 1, 1, '#0b0f1a'); }
     });
     // mesa y holograma
     const tw = Math.min(W - 12, Math.max(70, n * gap + 24)); const tx = mid - tw / 2;

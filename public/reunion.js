@@ -110,7 +110,7 @@ const portrait = (id, cls = 'mt-face') => { const f = el('span', { className: cl
 const face = (m, n) => portrait(castOf(m)[n]);
 function pickCrew(n) {
   const m = cur; const now = castOf(m)[n];
-  $('#crew-title').textContent = `Personaje de ${speakerName(m, n)}`;
+  $('#crew-title').textContent = `Star Wars · ${speakerName(m, n)}`;
   $('#crew-hint').textContent = m.names[n] ? `Se usará para ${m.names[n]} en todas tus reuniones.` : 'Si luego le pones nombre, lo conservará en las demás reuniones.';
   $('#crew-grid').replaceChildren(...CREW.map((c) => {
     const b = el('button', { type: 'button', onclick: () => { store.set('crew', JSON.stringify({ ...chosen(), [crewKey(m, n)]: c.id })); $('#crew-pick').close(); document.activeElement?.blur(); casts = new WeakMap(); render(); } }, portrait(c.id), el('b', { textContent: c.name }), el('small', { textContent: c.role }));
@@ -614,9 +614,9 @@ function renderChat(scroll = false) {
   $('#chat-clear').disabled = !chat.messages.length || !!chat.asking;
   const log = $('#chat-log');
   const msg = (cls, ...kids) => el('div', { className: `mt-msg ${cls}` }, ...kids);
-  log.replaceChildren(...chat.messages.map((m) => (m.role === 'user' ? msg('user', m.text) : msg('answer', portrait('tuerca'), el('div', {}, ...rich(m.text), copyButton(m.text))))),
-    ...(chat.asking ? [msg('user', chat.asking), msg('answer muted', portrait('tuerca'), el('div', { textContent: 'Tuerca está buscando en la conversación…' }))] : []), ...(chat.error ? [msg('error', `No se pudo responder. ${chat.error}`)] : []),
-    ...(!chat.messages.length && !chat.asking && !chat.error && !chat.loading ? [msg('answer muted', portrait('tuerca'), 'Soy Tuerca, el robot de notas. Pregunta lo que quieras saber. Cada respuesta indica el minuto donde se dijo; púlsalo para leerlo u oírlo.')] : []));
+  log.replaceChildren(...chat.messages.map((m) => (m.role === 'user' ? msg('user', m.text) : msg('answer', portrait('r2d2'), el('div', {}, ...rich(m.text), copyButton(m.text))))),
+    ...(chat.asking ? [msg('user', chat.asking), msg('answer muted', portrait('r2d2'), el('div', { textContent: 'R2-D2 está buscando en la conversación…' }))] : []), ...(chat.error ? [msg('error', `No se pudo responder. ${chat.error}`)] : []),
+    ...(!chat.messages.length && !chat.asking && !chat.error && !chat.loading ? [msg('answer muted', portrait('r2d2'), 'Soy R2-D2, el robot de notas. Pregunta lo que quieras saber. Cada respuesta indica el minuto donde se dijo; púlsalo para leerlo u oírlo.')] : []));
   if (scroll) log.scrollTop = log.scrollHeight;
 }
 $('#ask-open').onclick = () => { askAll = true; editing = null; render(); $('#question').focus(); };
