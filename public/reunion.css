@@ -220,18 +220,6 @@
 .mt-card .mt-crowd .mt-face { display: grid; width: 26px; height: 26px; margin: 0; }
 .mt-crowd img { width: 22px; height: 22px; }
 .mt-msg.answer { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; --who: var(--gold); }
-#crew-pick { width: min(660px, calc(100vw - 24px)); }
-#crew-pick .modal-head h2 { letter-spacing: 0; text-transform: none; }
-#crew-pick .modal-head form { flex: none; }
-#crew-pick > .hint { padding: 12px 16px 0; }
-#crew-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr)); gap: 8px; padding: 14px 16px 16px; overflow: auto; }
-#crew-grid button { display: grid; justify-items: center; gap: 4px; padding: 12px 6px; --who: var(--line); }
-#crew-grid button[aria-pressed="true"] { border-color: var(--gold); --who: var(--gold); }
-#crew-grid .mt-face { width: 70px; height: 70px; background: radial-gradient(circle, var(--line), #090e20); }
-#crew-grid img { width: 66px; height: 66px; }
-#crew-grid button:hover, #crew-grid button:focus-visible { --who: var(--blue); }
-#crew-grid small { color: var(--muted); font-size: 12px; }
-
 /* ---------- ventana flotante ---------- */
 .mt-float { height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--bg); }
 .mt-float header { flex: none; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; }
@@ -267,3 +255,6 @@
   #make { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .mt-rec-dot, .mt-soon p::after { animation: none; } .mt-mic { transition: none; } }
+
+.mt-head #skin-widget { position: relative; inset: auto; margin-left: auto; }
+.mt-head #skin-panel { position: fixed; top: 74px; right: 12px; max-height: calc(100dvh - 90px); }

@@ -1,5 +1,6 @@
 // Pestaña «Reuniones»: captura el micrófono (y el sonido de la PC si se comparte), manda el audio al servidor local y muestra quién dice qué.
-import { AUTO, resolveSkin } from './skins.js';
+import { setupSkins } from './skin-picker.js';
+import { choosePortrait } from './portraits.js';
 import { speakerName, clock, turns, talkTime, meetingToText, meetingToMarkdown, notesToMarkdown, noteSections, withNames, splitCitations, pickLanguage, turnTranslation, lineAt, pendingTasks, taskMission } from './meeting-text.js';
 import { createPlayer } from './meeting-player.js';
 import { CREW, castCrew, createScene, crewById, crewKey, crewUrl } from './meeting-crew.js';
@@ -26,17 +27,7 @@ let rec = null; // captura en curso: { id, ctx, stream, pc, node, queue, offset,
 let importing = null; // { id, name, pct, stop } archivo que se está leyendo
 let busy = false;
 
-// ---------- skin elegido en la oficina ----------
-function applySkin() {
-  let choice = 'clasico';
-  try { choice = localStorage.getItem('oficina.skin') || choice; } catch { /* sin almacenamiento */ }
-  const { ui } = resolveSkin(choice);
-  for (const [k, v] of Object.entries(ui)) document.documentElement.style.setProperty(`--${k === 'panel2' ? 'panel-2' : k}`, v);
-  return choice;
-}
-applySkin();
-addEventListener('storage', applySkin);
-setInterval(() => { if (applySkin() === AUTO.id) renderPeople(); }, 60_000);
+
 
 // ---------- servidor ----------
 const showError = (msg = '') => { $('#error').textContent = msg; };
@@ -110,14 +101,12 @@ const portrait = (id, cls = 'mt-face') => { const f = el('span', { className: cl
 const face = (m, n) => portrait(castOf(m)[n]);
 function pickCrew(n) {
   const m = cur; const now = castOf(m)[n];
-  $('#crew-title').textContent = `Star Wars · ${speakerName(m, n)}`;
-  $('#crew-hint').textContent = m.names[n] ? `Se usará para ${m.names[n]} en todas tus reuniones.` : 'Si luego le pones nombre, lo conservará en las demás reuniones.';
-  $('#crew-grid').replaceChildren(...CREW.map((c) => {
-    const b = el('button', { type: 'button', onclick: () => { store.set('crew', JSON.stringify({ ...chosen(), [crewKey(m, n)]: c.id })); $('#crew-pick').close(); document.activeElement?.blur(); casts = new WeakMap(); render(); } }, portrait(c.id), el('b', { textContent: c.name }), el('small', { textContent: c.role }));
-    b.setAttribute('aria-pressed', String(c.id === now));
-    return b;
-  }));
-  $('#crew-pick').showModal();
+  const hint = m.names[n] ? `Se usará para ${m.names[n]} en todas tus reuniones.` : 'Si luego le pones nombre, lo conservará en las demás reuniones.';
+  choosePortrait(speakerName(m, n), now, hint, id => {
+    store.set('crew', JSON.stringify({ ...chosen(), [crewKey(m, n)]: id }));
+    casts = new WeakMap();
+    render();
+  });
 }
 /** Al poner nombre, el personaje elegido pasa a esa persona; si ya tenía uno, manda el suyo. */
 function keepCrew(m, n, name) {
@@ -137,6 +126,12 @@ const roomScene = createScene($('#room-scene'), () => {
   const now = talking(); const cast = cur ? castOf(cur) : {};
   return { crew: cur ? voices(cur).slice(0, 8).map((n) => ({ id: cast[n], color: colorName(n), talk: n === now })) : [], active: now != null || (soon?.id === cur?.id && !!soon) };
 }, 2);
+let firstSkin = true;
+setupSkins(() => {
+  if (!firstSkin) { homeScene.draw(); roomScene.draw(); }
+  firstSkin = false;
+});
+
 function render(scroll = false) {
   const ready = !!models?.ready;
   const home = !cur && !askAll;

@@ -423,8 +423,14 @@
     </div>
   </aside>
 
+  <dialog id="crew-pick" aria-labelledby="crew-title">
+    <div class="modal-head"><h2 id="crew-title"></h2><form method="dialog"><button class="icon-btn" aria-label="Cerrar">✕</button></form></div>
+    <p id="crew-hint" class="hint"></p>
+    <div id="crew-grid"></div>
+  </dialog>
   <aside id="agent-panel" hidden aria-label="Detalle del agente">
     <div class="drawer-head">
+      <button type="button" id="a-portrait" aria-label="Cambiar retrato del agente" title="Cambiar retrato"></button>
       <h2 id="a-title"></h2>
       <button id="a-close" aria-label="Cerrar">✕</button>
     </div>

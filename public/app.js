@@ -1,11 +1,13 @@
+import { setupSkins } from './skin-picker.js';
+import { agentPortrait, initAgentPortraits } from './portraits.js';
 // UI sin build. Todo texto de usuario entra por textContent (nunca innerHTML).
-import { createOffice, drawSkinPreview } from './office.js';
+import { createOffice } from './office.js';
 import { getLeaderSprite } from './leader-sprites.js';
 import { createSupersUi } from './supers-ui.js';
-import { SKIN_LIST, AUTO, skinById, resolveSkin, deptView } from './skins.js';
+import { deptView } from './skins.js';
 import { DEPARTMENTS } from './office-layout.js';
 import { attentionItems, transition, KIND_LABEL } from './attention.js';
-import { INBOX_KIND, preview as inboxPreview, chatThread, seenKey, agentHue } from './inbox.js';
+import { INBOX_KIND, preview as inboxPreview, chatThread, seenKey } from './inbox.js';
 import { createAlerts, SOUNDS } from './alerts.js';
 import { threads, activeLinks, ticker as tickerText, prune } from './comms.js';
 import { filterTasks, isFiltering, NO_PROJECT } from './filters.js';
@@ -447,7 +449,9 @@ function card(t) {
   const kids = t.kind === 'objective' ? children(t.id) : [];
   const c = el('article', { className: `card ${t.status}`, draggable: true, tabIndex: 0 });
   const meta = el('div', { className: 'm' },
-    el('span', { textContent: t.kind === 'objective' ? (t.orch ? `★ objetivo · ${coordName(t)}` : '★ objetivo') : `🤖 ${t.agent}` }),
+    t.kind === 'objective'
+      ? el('span', { textContent: t.orch ? '★ objetivo · ' + coordName(t) : '★ objetivo' })
+      : el('span', { className: 'agent-label' }, agentPortrait(t.agent), t.agent),
     el('span', { textContent: t.project ? `📁 ${t.project}` : 'sin proyecto' }),
     el('span', { className: 'tag', textContent: t.used_model ? `${t.engine} · ${t.used_model}` : t.engine }),
   );
@@ -1059,6 +1063,7 @@ async function renderAgent() {
   if (sigs.head !== agentUi.sig.head) {
     const info = state.agents.find((a) => a.name === name);
     const dept = DEPARTMENTS.find((d) => d.agents.includes(name));
+    $('#a-portrait').replaceChildren(agentPortrait(name));
     $('#a-title').textContent = name;
     $('#a-stats').textContent = agentStats(name);
     $('#a-meta').textContent = [dept && deptView(dept, appliedSkin).label, info?.description].filter(Boolean).join(' · ');
@@ -2111,7 +2116,7 @@ function renderAgentsCard() {
   box.replaceChildren(el('h3', { textContent: 'Tus agentes' }), state.agents.length ? el('ul', { className: 'ag-rows' }, ...state.agents.map((a) => {
     const cb = el('input', { type: 'checkbox', checked: agentsUi.selected.has(a.name), ariaLabel: `Seleccionar ${a.name} para exportar` });
     cb.onchange = () => { cb.checked ? agentsUi.selected.add(a.name) : agentsUi.selected.delete(a.name); renderAgentsCard(); };
-    return el('li', {}, el('label', { className: 'ag-row' }, cb, el('b', { textContent: a.name }),
+    return el('li', {}, el('label', { className: 'ag-row' }, cb, el('b', { className: 'agent-label' }, agentPortrait(a.name), a.name),
       el('span', { className: `ag-perm ${canEditTools(a.tools) ? 'edit' : ''}`, textContent: canEditTools(a.tools) ? 'puede editar' : 'solo lectura' }),
       el('span', { className: 'muted', textContent: a.description, title: a.description })));
   })) : el('div', { className: 'empty', textContent: 'Aún no tienes agentes: impórtalos o búscalos en este equipo.' }));
@@ -2479,14 +2484,6 @@ function connect() {
 }
 
 // ---------- skins ----------
-const SKIN_KEY = 'oficina.skin';
-const UI_VARS = { bg: '--bg', panel: '--panel', panel2: '--panel-2', line: '--line', text: '--text', muted: '--muted', gold: '--gold', blue: '--blue', red: '--red', green: '--green', violet: '--violet', star1: '--star1', star2: '--star2' };
-const skinStore = {
-  get() { try { return localStorage.getItem(SKIN_KEY); } catch { return null; } },
-  set(v) { try { localStorage.setItem(SKIN_KEY, v); } catch { /* sin almacenamiento: el skin vale solo esta sesión */ } },
-};
-let skinChoice = new URLSearchParams(location.search).get('skin') || skinStore.get() || 'clasico';
-if (skinChoice !== AUTO.id && !skinById(skinChoice)) skinChoice = 'clasico';
 let appliedSkin = null;
 let baseTitle = document.title;
 let attnCount = 0;
@@ -2498,13 +2495,9 @@ function paintBadge(n) {
   document.title = n ? `(${n}) ${baseTitle}` : baseTitle;
 }
 
-function applySkin(announce = false) {
-  const sk = resolveSkin(skinChoice);
+function applySkin(sk, choice, announce) {
   if (sk !== appliedSkin) {
     appliedSkin = sk;
-    const root = document.documentElement;
-    for (const [k, v] of Object.entries(UI_VARS)) root.style.setProperty(v, sk.ui[k]);
-    root.dataset.skin = sk.id;
     $('#brand').textContent = sk.title;
     baseTitle = `${sk.title} · Oficina Virtual`;
     paintBadge(attnCount);
@@ -2512,30 +2505,7 @@ function applySkin(announce = false) {
     renderOrch(); // el líder cambia con el mapa
     if (state.agentOpen) renderAgent(); // el nombre de la sala cambia con el skin
   }
-  for (const b of document.querySelectorAll('.skin-card')) b.setAttribute('aria-checked', String(b.dataset.skin === skinChoice));
-  if (announce) toast(`Skin: ${skinChoice === AUTO.id ? `Auto (${sk.name})` : sk.name}`, false);
-}
-
-function setupSkins() {
-  const panel = $('#skin-panel'); const fab = $('#skin-fab');
-  const entries = [...SKIN_LIST, AUTO];
-  for (const e of entries) {
-    const canvas = el('canvas');
-    if (e.id === AUTO.id) drawSkinPreview(canvas, skinById(AUTO.day), skinById(AUTO.night)); else drawSkinPreview(canvas, e);
-    const card = el('button', { type: 'button', className: 'skin-card' }, canvas, el('span', { className: 'sk-name', textContent: e.name }), el('span', { className: 'sk-tag', textContent: e.tagline }));
-    card.dataset.skin = e.id;
-    card.setAttribute('role', 'radio');
-    card.onclick = () => { skinChoice = e.id; skinStore.set(e.id); applySkin(true); };
-    panel.append(card);
-  }
-  const toggle = (open) => {
-    panel.hidden = !open; fab.setAttribute('aria-expanded', String(open));
-    if (open) panel.querySelector('[aria-checked="true"]')?.focus();
-  };
-  fab.onclick = () => toggle(panel.hidden);
-  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !panel.hidden) { toggle(false); fab.focus(); } });
-  document.addEventListener('click', (ev) => { if (!panel.hidden && !ev.target.closest('#skin-widget')) toggle(false); });
-  setInterval(() => { if (skinChoice === AUTO.id) applySkin(); }, 60_000); // Auto cambia con la hora
+  if (announce) toast(`Skin: ${choice === 'auto' ? `Auto (${sk.name})` : sk.name}`, false);
 }
 
 // ---------- avisos y bandeja de atención ----------
@@ -2725,9 +2695,8 @@ function renderInbox(items) {
     const who = t.kind === 'objective' ? coordName(t) : t.agent;
     const pending = kind === 'plan' ? children(t.id).filter((k) => ['backlog', 'failed'].includes(k.status)).length : 0;
     const ts = t.finished_at ?? t.updated_at ?? '';
-    const avatar = el('span', { className: 'ib-avatar', textContent: who.slice(0, 2).toUpperCase() }, el('span', { className: 'k', textContent: INBOX_KIND[kind].icon }));
+    const avatar = el('span', { className: 'ib-avatar' }, agentPortrait(who), el('span', { className: 'k', textContent: INBOX_KIND[kind].icon }));
     avatar.setAttribute('aria-hidden', 'true');
-    avatar.style.background = `hsl(${agentHue(who)} 65% 62%)`;
     const time = el('time', { textContent: since(ts) });
     time.dataset.ts = ts;
     const row = el('button', { type: 'button', className: `ib-item ${kind}${inbox.seen.has(seenKey(t)) ? '' : ' unread'}`, title: `${INBOX_KIND[kind].label} · #${t.id} ${t.title}` },
@@ -2768,7 +2737,7 @@ async function renderInboxChat() {
   const full = el('button', { type: 'button', textContent: '⤢', title: 'Abrir la misión completa (cambios, adjuntos, opciones)' });
   full.setAttribute('aria-label', 'Abrir la misión completa');
   full.onclick = () => openDrawer(t.id);
-  const head = el('div', { className: 'ic-head' }, back,
+  const head = el('div', { className: 'ic-head' }, back, agentPortrait(who),
     el('div', { className: 'ic-who' }, el('strong', { textContent: `${who} · #${t.id}` }), el('span', { className: 'muted', textContent: `${t.title} · ${STATUS_ES[t.status] ?? t.status}${t.change_state === 'pending' ? ' · ✎ cambios por aplicar' : ''}` })),
     full);
   const thread = el('div', { className: 'ic-thread' });
@@ -2818,8 +2787,8 @@ office = createOffice($('#office'), {
   onSelectAgent: (name) => openAgent(name),
   onSelectLeader: () => $('#obj-btn').click(),
 });
-setupSkins();
-applySkin();
+initAgentPortraits(() => state.agentOpen);
+setupSkins(applySkin);
 setupAlerts();
 setupInbox();
 await refreshState();
