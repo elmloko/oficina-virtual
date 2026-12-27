@@ -38,6 +38,7 @@ import { createTelegram } from './telegram.js';
 import { createMedia } from './media.js';
 import { createBackups, applyRestore } from './backup.js';
 import { createDispatcher, askClaude } from './dispatcher.js';
+import { titleFrom } from './titles.js';
 import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
 import { createVoiceModels } from './voice-models.js';
@@ -820,6 +821,12 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       let body = await readJson(req);
       const vaulted = [];
       for (const k of ['title', 'description']) if (typeof body[k] === 'string') { const g = guardSecrets(body[k]); body = { ...body, [k]: g.text }; vaulted.push(...g.names); }
+      // Sin título: se saca de las instrucciones (después de guardar los secretos, para que nunca acaben en la etiqueta).
+      const autoTitle = body.title === undefined && typeof body.description === 'string';
+      if (autoTitle) {
+        if (!body.description.trim()) return send(res, 400, { error: 'Cuéntame qué quieres lograr' });
+        body = { ...body, title: titleFrom(body.description) };
+      }
       // Sin agente (o "auto"): lo elige el despachador y, si ninguno encaja, crea uno nuevo.
       const auto = !body.agent || body.agent === 'auto';
       if (auto) {
@@ -833,7 +840,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       else if (auto) {
         try { choice = await dispatcher.choose({ title: body.title, description: body.description ?? '', project: body.project || null, mode: levelOf(body.mode ?? 'read'), space }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
       }
-      if (choice) body = { ...body, agent: choice.agent };
+      if (choice) body = { ...body, agent: choice.agent, ...(autoTitle && choice.title ? { title: choice.title } : {}) };
       const { error, value } = validate(body);
       if (error) return send(res, 400, { error });
       const chain = parseChain(body.review, value.agent);
@@ -1061,7 +1068,8 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     }
     if (method === 'POST' && url.pathname === '/api/objectives') {
       const body = await readJson(req);
-      if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Falta el objetivo' });
+      if (body.title === undefined && typeof body.description === 'string') body.title = titleFrom(body.description); // un solo texto: el título sale de él
+      if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Cuéntame qué quieres lograr' });
       const mode = db.orchestration();
       if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Modo personalizado sin super agentes: crea uno en Sistema → Orquestación o cambia de modo' });
       const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });

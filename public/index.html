@@ -289,8 +289,7 @@
     <form id="new-form" method="dialog">
       <div class="modal-head"><h2 id="new-title">Nueva misión</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
       <div class="modal-body">
-        <label>Título <small class="muted">(solo un nombre para identificarla)</small> <input name="title" required maxlength="200" placeholder="Nombre corto. Ej.: Revisar contenedores del servidor" autocomplete="off"></label>
-        <label>Instrucciones <small class="muted">(esto es lo que el agente hará)</small> <textarea name="description" rows="5" placeholder="Qué debe hacer exactamente: contexto, pasos, criterios de aceptación, archivos relevantes…"></textarea></label>
+        <label>¿Qué quieres lograr? <small class="muted">(cuéntalo con tus palabras; el título se pone solo)</small> <textarea name="description" rows="7" required autofocus placeholder="Ej.: Quiero revisar los contenedores del servidor porque la web va lenta desde ayer. Dime cuál consume más y qué harías."></textarea></label>
         <input type="hidden" name="agent" value="auto">
         <div id="who" class="who-box" aria-live="polite"></div>
         <div id="new-files" class="files-field"></div>
@@ -382,9 +381,8 @@
       <div class="modal-body">
         <p class="orch-current" id="obj-orch"></p>
         <p class="hint">El coordinador lo dividirá en pasos y los asignará a los agentes (según el modo de Sistema → Orquestación: individual, líder del mapa o super agentes). Si algún paso edita archivos, tú confirmas antes de lanzarlo.</p>
-        <label>Objetivo <input name="title" required maxlength="200" placeholder="Ej.: Auditar y mejorar el módulo de guías de syspaqueteria" autocomplete="off"></label>
+        <label>¿Qué quieres lograr? <small class="muted">(cuéntalo con tus palabras; el título se pone solo)</small> <textarea name="description" rows="7" required autofocus placeholder="Ej.: Quiero auditar y mejorar el módulo de guías de syspaqueteria: que cargue más rápido y no se dupliquen guías. No toques los reportes."></textarea></label>
         <label class="obj-auto"><input type="checkbox" name="autorun" checked> Lanzar el plan automáticamente si ningún paso edita archivos (gasta presupuesto sin preguntarte)</label>
-        <label>Detalles <textarea name="description" rows="5" placeholder="Alcance, restricciones, qué proyecto(s) involucra…"></textarea></label>
         <p class="form-error error" role="alert"></p>
       </div>
       <div class="modal-foot">

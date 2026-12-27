@@ -147,6 +147,7 @@ No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigi
 
 ## Agente automático y pantalla completa
 
+- **Un solo texto**: en «Nueva misión» y «Nuevo objetivo» cuentas qué quieres lograr y el título se pone solo. Sale al instante de tu primera frase (en local); si además se consulta a Claude para elegir agente o para planificar el objetivo, se usa el nombre corto que él proponga, sin llamadas extra. Por la API, `title` sigue siendo válido y, si lo envías, se respeta.
 - **Nueva misión**: el agente por defecto es «🤖 Automático». Primero se decide en local por palabras clave y descripciones (instantáneo y gratis); si hay duda se consulta a Claude (modelo rápido, ~20-30 s, el botón muestra «Procesando…»); solo si ningún agente existente encaja se **crea uno nuevo** (archivo `.md` en la carpeta de agentes, nombre validado, **solo lectura** salvo que la misión edite, sin pisar agentes existentes). Si falla la consulta, se usa la mejor coincidencia local o el agente general `claude`. La decisión queda en el registro de la misión y en la auditoría. Si eliges tú un agente, se respeta. Desde Telegram: `/nueva auto [@proyecto]: título`.
 - **Pantalla**: la oficina se escala para que todo el mapa y sus ocho salas quepan en la ventana sin scroll (proporción ~2.2:1); el resto de pestañas se desplazan dentro de su propia área.
 

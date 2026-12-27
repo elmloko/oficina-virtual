@@ -11,7 +11,8 @@ import { createTopicFolder, insideBase, listFiles, removeIfEmpty } from './works
 import { tmpdir, homedir } from 'node:os';
 import { route } from './router.js';
 import { chatModels, hasModel, pickDefault, listLmStudio } from './ollama-models.js';
-import { buildPlanPrompt, parsePlan } from './coordinator.js';
+import { buildPlanPrompt, parsePlan, planTitle } from './coordinator.js';
+import { titleFrom } from './titles.js';
 import { parseOrchTag, buildSyncedPrompt, buildCustomPrompt, ensureConsolidation, listSuperAgents, stepContext, FINAL_STEP } from './orchestration.js';
 import { chat, secretEnvNames } from './providers.js';
 import { noopLogger } from './logger.js';
@@ -478,6 +479,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     const allowed = orch.mode === 'custom' ? superRoster() : rosterOf(task);
     let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
     if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
+    const title = planTitle(text);
+    if (title && task.title === titleFrom(task.description)) { db.updateTask(task.id, { title }); emit(task.id); } // solo si el título era automático
     const ids = [];
     for (const [i, s] of steps.entries()) {
       const orchStep = orch.mode === 'synced' && steps.length > 1 && i === steps.length - 1 ? FINAL_STEP : null;

@@ -1,5 +1,7 @@
 // Agente coordinador: convierte un objetivo en un plan de tareas con dependencias.
 // Claude propone el plan en JSON; aquí se valida de forma estricta antes de crear nada.
+import { cleanTitle } from './titles.js';
+
 export const MAX_STEPS = 12;
 
 export function buildPlanPrompt(objective, agents, projects) {
@@ -20,8 +22,9 @@ Reglas:
 - "depends_on" lista los índices (desde 0) de pasos anteriores cuyo resultado necesita. Solo índices menores al del paso.
 - Usa "mode":"edit" solo si el paso debe modificar archivos; en cualquier otro caso "read".
 - Los pasos de infraestructura (despliegues, apply, borrados) deben ser solo de planificación ("read").
+- El "title" de fuera es un nombre corto para el objetivo completo (máximo 8 palabras).
 - Responde SOLO con JSON válido, sin texto adicional, con esta forma:
-{"steps":[{"title":"...","description":"...","agent":"nombre","project":"carpeta o null","mode":"read|edit","depends_on":[]}]}`;
+{"title":"...","steps":[{"title":"...","description":"...","agent":"nombre","project":"carpeta o null","mode":"read|edit","depends_on":[]}]}`;
 }
 
 /** Extrae el primer objeto JSON del texto (tolera ```json ... ``` y texto alrededor). */
@@ -41,6 +44,11 @@ export function extractJson(text) {
     }
   }
   throw new Error('JSON del plan incompleto');
+}
+
+/** Nombre corto que el coordinador le puso al objetivo ('' si no lo dio). */
+export function planTitle(text) {
+  try { return cleanTitle(extractJson(text).title); } catch { return ''; }
 }
 
 /**

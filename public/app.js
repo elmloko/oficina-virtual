@@ -496,11 +496,11 @@ async function openDrawer(id, from = null) {
   loadAtts(id);
 }
 
-/** Lo que pediste: en una misión, el título y la descripción; en un objetivo, el objetivo. */
+/** Lo que pediste y su título. Sin descripción (misiones antiguas o de Telegram), el título es la instrucción. */
 function instructionBlocks(t) {
   const block = (label, text) => el('div', {}, el('h4', { textContent: label }), el('div', { className: 'it', textContent: text }));
-  if (t.kind === 'objective') return [block('Objetivo', t.title), block('Detalles', t.description?.trim() || '(sin detalles)')];
   const desc = t.description?.trim();
+  if (t.kind === 'objective') return [block('Objetivo', t.title), ...(desc ? [block('Lo que pediste', desc)] : [])];
   return desc ? [block('Instrucciones (lo que hace el agente)', desc), block('Título (solo etiqueta)', t.title)] : [block('Instrucciones (sin descripción: se usa el título)', t.title)];
 }
 
@@ -1162,13 +1162,13 @@ function updateWho(now = false) {
     box.className = 'who-box fixed';
     return box.replaceChildren(el('span', { className: 'who-ico', textContent: '👤' }), el('span', {}, 'Para ', el('b', { textContent: fixed.name }), el('span', { className: 'muted', textContent: ` — ${fixed.description}` })), auto);
   }
-  const title = f.title.value.trim(); const description = f.description.value.trim();
+  const description = f.description.value.trim();
   const show = (main, sub = '', cls = '') => { box.className = `who-box ${cls}`; box.replaceChildren(el('span', { className: 'who-ico', textContent: '🤖' }), el('span', {}, ...main, sub ? el('span', { className: 'muted', textContent: ` — ${sub}` }) : '')); };
-  if (!title && !description) return show(['El agente se elige solo según lo que escribas.']);
+  if (!description) return show(['El agente se elige solo según lo que escribas.']);
   const run = async () => {
     const seq = ++whoUi.seq;
     let p;
-    try { p = await post('/api/dispatch/preview', { title, description, mode: f.mode.value }); } catch { return; }
+    try { p = await post('/api/dispatch/preview', { description, mode: f.mode.value }); } catch { return; }
     if (seq !== whoUi.seq || f.agent.value !== 'auto') return; // llegó tarde o ya fijaste uno
     if (p.agent && p.sure) show(['Lo hará ', el('b', { textContent: p.agent })], p.description, 'sure');
     else if (p.agent) show(['Probablemente ', el('b', { textContent: p.agent }), ' · al crearla se confirma (o se crea un agente nuevo si ninguno encaja)']);
@@ -1277,7 +1277,6 @@ function setupForms() {
   taskForm.project.onchange = syncHint;
   taskForm.engine.onchange = () => { syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
-  taskForm.title.addEventListener('input', () => updateWho());
   taskForm.description.addEventListener('input', () => updateWho());
   taskForm.addEventListener('reset', () => setTimeout(() => { syncHint(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
   const rf = $('#routine-form');
@@ -2998,8 +2997,8 @@ connect();
 // Tarea que llega de una reunión (botón 🤖): abre «Nueva misión» ya escrita; no se crea nada hasta que la confirmes.
 if (location.hash.startsWith('#mision=')) {
   try {
-    const { title, description } = JSON.parse(decodeURIComponent(location.hash.slice(8)));
-    openTaskDialog((f) => { f.title.value = String(title ?? '').slice(0, 200); f.description.value = String(description ?? ''); state.syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); });
+    const { description } = JSON.parse(decodeURIComponent(location.hash.slice(8)));
+    openTaskDialog((f) => { f.description.value = String(description ?? ''); state.syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); });
   } catch { toast('No se pudo leer la tarea de la reunión'); }
   history.replaceState(null, '', location.pathname + location.search); // al recargar no se vuelve a abrir
 }

@@ -39,7 +39,7 @@ const spawnFn = (cmd, args = []) => {
       child.stdout.end(); child.emit('close', bad ? 1 : 0); return;
     }
     const steps = planAgents.map((agent, i) => ({ title: `Paso ${i}`, agent, project: 'proj', mode: planMode, depends_on: [] }));
-    child.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ steps }), total_cost_usd: 0.01 }) + '\n');
+    child.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ title: 'Título del plan', steps }), total_cost_usd: 0.01 }) + '\n');
     child.stdout.end(); child.emit('close', 0);
   }, 0));
   return child;
@@ -77,6 +77,17 @@ test('sincronizada: el objetivo lo conduce el líder del mapa y el último paso 
   const steps = app.db.children(o.id);
   assert.deepEqual(steps[2].depends_on, [steps[0].id, steps[1].id]);
   assert.equal(steps[2].mode, 'read');
+});
+
+test('objetivo con un solo texto: título automático, el coordinador recibe todo y lo mejora; el tuyo no se toca', async () => {
+  const text = 'Quiero auditar las guías. No toques los reportes.';
+  const o = (await call('POST', '/api/objectives', { description: text })).body;
+  assert.deepEqual([o.title, o.description], ['Auditar las guías', text]);
+  const own = (await call('POST', '/api/objectives', { title: 'El mío', description: text })).body;
+  for (const x of [o, own]) { await call('POST', `/api/tasks/${x.id}/run`, {}); await waitFor(() => app.db.children(x.id).length); }
+  assert.ok(prompts.some((p) => p.includes('OBJETIVO:') && p.includes(text)));
+  assert.equal(app.db.getTask(o.id).title, 'Título del plan');
+  assert.equal(app.db.getTask(own.id).title, 'El mío');
 });
 
 test('personalizada: exige super agentes y el plan solo admite los suyos', async () => {

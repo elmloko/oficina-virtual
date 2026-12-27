@@ -181,6 +181,23 @@ test('API: crear misión sin agente (o "auto") lo elige solo, lo anota en el reg
   } finally { app.server.close(); app.server.closeAllConnections?.(); }
 });
 
+test('API: con un solo texto el título se pone solo; el de Claude gana si se le consultó y el tuyo siempre se respeta', async () => {
+  const dispatcher = createDispatcher({ listAgents, agentsDir, ask: async () => '{"agent":"dba","reason":"datos","title":"Ordenar clientes"}' });
+  const app = createApp({ db: openDb(':memory:'), dispatcher, attachmentsDir: join(tmp, 'att4') });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = async (body, path = '/api/tasks') => { const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const text = 'Quiero crear un endpoint de tarifas con validación. Que devuelva JSON.';
+    const local = (await post({ description: text })).body;
+    assert.deepEqual([local.title, local.description, local.auto.via], ['Crear un endpoint de tarifas con validación', text, 'heuristica']);
+    assert.equal((await post({ description: 'Ordenar la información de clientes' })).body.title, 'Ordenar clientes');
+    assert.equal((await post({ title: 'Mi título', description: 'Ordenar la información de clientes' })).body.title, 'Mi título');
+    assert.equal((await post({ description: '  ' })).status, 400);
+    assert.equal((await post({ description: ' ' }, '/api/objectives')).status, 400);
+  } finally { app.server.close(); app.server.closeAllConnections?.(); }
+});
+
 test('preview: dice qué agente lo haría solo con palabras clave (sin consultar a Claude) y la API lo expone', async () => {
   const d = mk(noAsk);
   assert.deepEqual([d.preview({ title: 'Crear endpoint de tarifas con validación' }).agent, d.preview({ title: 'Crear endpoint de tarifas con validación' }).sure], ['backend', true]);
