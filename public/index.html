@@ -11,6 +11,7 @@
   <header class="hd">
     <div class="hd-top">
       <h1>⟡ <span id="brand">BASE REBELDE</span> <small>oficina virtual</small></h1>
+      <div id="space-switch" class="space-switch" role="group" aria-label="Modo de la oficina" hidden></div>
       <div class="hd-actions">
         <button id="approvals-btn" class="danger" hidden title="Un agente espera tu permiso para ejecutar algo en un servidor">⏸ permisos</button>
         <button id="meet-btn" title="Abre otra pestaña que escucha tu reunión y anota quién dice qué">🎙 Reunión</button>
@@ -24,6 +25,7 @@
         <button role="tab" data-view="office" aria-selected="true">Oficina</button>
         <button role="tab" data-view="attention" aria-selected="false">Atención <span id="attn-badge" class="badge" hidden>0</span></button>
         <button role="tab" data-view="board" aria-selected="false">Tablero</button>
+        <button role="tab" data-view="files" aria-selected="false">Archivos</button>
         <button role="tab" data-view="routines" aria-selected="false">Rutinas</button>
         <button role="tab" data-view="costs" aria-selected="false">Uso</button>
         <button role="tab" data-view="trash" aria-selected="false">Papelera <span id="trash-badge" class="badge" hidden>0</span></button>
@@ -32,8 +34,8 @@
       <div id="stats" aria-live="polite"></div>
     </div>
     <div id="orch-bar" data-mode="">
-      <span>Modo activo:</span> <b id="orch-bar-mode">…</b> <span id="orch-bar-info"></span>
-      <button id="orch-chip" type="button">⚙ Cambiar modo</button>
+      <span>Orquestación:</span> <b id="orch-bar-mode">…</b> <span id="orch-bar-info"></span>
+      <button id="orch-chip" type="button">⚙ Cambiar orquestación</button>
     </div>
   </header>
 
@@ -82,6 +84,20 @@
   </section>
 
 
+
+  <section id="view-files" class="view" hidden>
+    <div class="panel files-panel">
+      <div class="panel-head"><h2>Archivos</h2><span id="fl-count" class="muted" aria-live="polite"></span></div>
+      <p class="hint">Todo lo que te entregan los agentes: imágenes, videos, documentos, páginas y tablas. También los ves en el chat de cada misión.</p>
+      <form class="board-tools" role="search" aria-label="Buscar archivos" onsubmit="return false">
+        <label class="bt-search">Buscar<input id="fl-q" type="search" placeholder="Nombre, misión o agente… (o #12)" autocomplete="off"></label>
+        <label>Modo<select id="fl-space"></select></label>
+        <label>Agente<select id="fl-agent"></select></label>
+      </form>
+      <div id="fl-kinds" class="file-kinds" role="group" aria-label="Filtrar por tipo"></div>
+      <div id="fl-list" class="file-grid"></div>
+    </div>
+  </section>
 
   <section id="view-trash" class="view" hidden>
     <div class="panel">
@@ -207,6 +223,9 @@
         </form>
         <h3>Tus super agentes</h3>
         <div id="sup-list" class="sup-cards"></div></article>
+      <article class="card-sys wide" id="card-spaces" data-g="ajustes"><h2>Modos de la oficina</h2>
+        <p class="hint">Cada modo tiene sus agentes, su escenario, su tablero y su bandeja. Apaga el que no uses: no se borra nada y al encenderlo vuelve todo como estaba. Siempre queda al menos uno encendido.</p>
+        <div id="spaces-list" class="spaces-list"></div></article>
       <article class="card-sys wide" id="card-vault" data-g="ajustes"><h2>🔑 Secretos</h2>
         <p class="hint">Tokens y contraseñas que los agentes pueden <b>usar sin verlos</b>: escriben <code>{{secreto:NOMBRE}}</code> en sus comandos y la oficina pone el valor al ejecutar (no queda en registros ni llega al modelo). Se guardan solo en este equipo (<code>.env</code>). Atajo: si en una respuesta escribes <code>NOMBRE_TOKEN=valor</code> (o PASSWORD, SECRET, API_KEY…), se guarda aquí solo.</p>
         <form id="vault-form" class="vault-form" autocomplete="off">
@@ -251,6 +270,12 @@
     </div>
   </section>
 
+  <dialog id="file-view" class="file-view" aria-labelledby="fv-title">
+    <div class="modal-head"><h2 id="fv-title"></h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <div id="fv-body" class="fv-body"></div>
+    <div class="modal-foot"><span id="fv-meta" class="muted"></span><span id="fv-actions" class="btns"></span></div>
+  </dialog>
+
   <dialog id="new-dialog" aria-labelledby="new-title">
     <form id="new-form" method="dialog">
       <div class="modal-head"><h2 id="new-title">Nueva misión</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
@@ -272,21 +297,31 @@
                 <option value="ideas" data-desc="De 5 a 10 opciones distintas con ventajas, desventajas y esfuerzo, y cuál recomienda.">Lluvia de ideas</option>
                 <option value="summary" data-desc="Idea principal, puntos clave, cifras y pendientes del material (texto, adjuntos o archivos).">Resumir</option>
                 <option value="translate" data-desc="Traducción fiel conservando formato, tono y términos técnicos.">Traducir</option>
-                <option value="debug_plan" data-desc="Causa más probable, cómo confirmarla con comandos exactos, el arreglo y cómo verificarlo. Tú decides si lo aplicas.">Diagnosticar un error (te digo qué hacer)</option>
-                <option value="sql" data-desc="Consulta o cambio de esquema listo para ejecutar, explicado; lo que borra va marcado ⚠ con un SELECT previo. Con versión Eloquent si es Laravel.">Base de datos y consultas SQL</option>
-                <option value="diplomado" data-desc="Conceptos con intuición, solución en Python comentada (se corre con py), salida esperada y errores típicos.">Ejercicio o clase de Python / IA</option>
+                <option value="debug_plan" data-space="sistemas" data-desc="Causa más probable, cómo confirmarla con comandos exactos, el arreglo y cómo verificarlo. Tú decides si lo aplicas.">Diagnosticar un error (te digo qué hacer)</option>
+                <option value="sql" data-space="sistemas" data-desc="Consulta o cambio de esquema listo para ejecutar, explicado; lo que borra va marcado ⚠ con un SELECT previo. Con versión Eloquent si es Laravel.">Base de datos y consultas SQL</option>
+                <option value="diplomado" data-space="sistemas" data-desc="Conceptos con intuición, solución en Python comentada (se corre con py), salida esperada y errores típicos.">Ejercicio o clase de Python / IA</option>
                 <option value="excel_help" data-desc="Fórmulas (español con «;» e inglés), macros VBA completas o los pasos de la tabla dinámica, listos para pegar.">Fórmulas, macros y tablas de Excel</option>
                 <option value="compare" data-desc="Tabla comparativa (RAM, disco, costo, sin internet, calidad…) y una recomendación concreta para tu equipo.">Comparar opciones y recomendar</option>
                 <option value="docs" data-desc="README, manual o guía en Markdown, listo para guardar, basado solo en lo que ve.">Documentar (README, manual o guía)</option>
               </optgroup>
+              <optgroup label="Comando Galáctico · con cualquier motor" data-space="marketing" hidden>
+                <option value="mk_campaign" data-desc="Objetivo, público, canales, piezas, calendario en CSV y plan en Markdown.">Campaña completa</option>
+                <option value="mk_ads" data-desc="Tres versiones o más por plataforma para pruebas A/B, con caracteres, segmentación e idea visual.">Anuncios (Google, Meta, TikTok…)</option>
+                <option value="mk_social" data-desc="Publicaciones listas para copiar con hashtags e idea visual; el calendario llega como CSV.">Publicaciones y calendario de redes</option>
+                <option value="mk_content" data-desc="Artículo completo en Markdown con título SEO, metadescripción y palabras clave.">Artículo o contenido con SEO</option>
+                <option value="mk_email" data-desc="Asuntos, texto y el correo maquetado en HTML, listo para tu plataforma de envío.">Correo o boletín</option>
+                <option value="mk_image" data-desc="La pieza en SVG con las medidas del formato. Si hace falta una foto realista, te da el prompt para generarla.">Imagen, banner o pieza gráfica</option>
+                <option value="mk_video" data-desc="Guion, storyboard, subtítulos SRT y prompts por escena (el MP4 se monta aparte).">Video: guion, storyboard y subtítulos</option>
+                <option value="mk_report" data-desc="Métricas con su fórmula, dónde se pierde gente y acciones priorizadas, sin inventar datos.">Análisis de resultados o competencia</option>
+              </optgroup>
               <optgroup label="Editan el proyecto · con cualquier motor">
                 <option value="edit" data-level="edit" data-desc="Cambia los archivos del proyecto (en una copia aislada si es un repositorio git), prueba y te resume qué cambió.">Editar archivos del proyecto</option>
-                <option value="fix" data-level="edit" data-desc="Reproduce el error, busca la causa raíz, corrige con el cambio mínimo y lo verifica (php -l, artisan test, npm test).">Arreglar un error en el proyecto</option>
-                <option value="laravel" data-level="edit" data-desc="Migración, modelo, validación, rutas y componente Livewire siguiendo el estilo del proyecto; verifica con php -l y artisan.">Nueva función Laravel / Livewire</option>
+                <option value="fix" data-level="edit" data-space="sistemas" data-desc="Reproduce el error, busca la causa raíz, corrige con el cambio mínimo y lo verifica (php -l, artisan test, npm test).">Arreglar un error en el proyecto</option>
+                <option value="laravel" data-level="edit" data-space="sistemas" data-desc="Migración, modelo, validación, rutas y componente Livewire siguiendo el estilo del proyecto; verifica con php -l y artisan.">Nueva función Laravel / Livewire</option>
                 <option value="ui" data-level="edit" data-desc="Orden, jerarquía, textos claros, estados vacíos y de error, accesibilidad y móvil, reutilizando tus estilos.">Mejorar la interfaz (diseño y usabilidad)</option>
-                <option value="tests" data-level="edit" data-desc="Tests con el framework que ya usa el proyecto (camino feliz, bordes, errores) y los ejecuta.">Escribir y correr tests</option>
+                <option value="tests" data-level="edit" data-space="sistemas" data-desc="Tests con el framework que ya usa el proyecto (camino feliz, bordes, errores) y los ejecuta.">Escribir y correr tests</option>
               </optgroup>
-              <optgroup label="Operan un servidor · lo fuerte te lo pregunta">
+              <optgroup label="Operan un servidor · lo fuerte te lo pregunta" data-space="sistemas">
                 <option value="infra" data-level="infra">Operar un servidor (cualquier tarea)</option>
                 <option value="srv_status" data-level="infra" data-desc="Tabla con cada contenedor: estado, puertos, URL de acceso, a qué base de datos apunta y si responde. No cambia nada.">Servidor: contenedores, URLs y estado</option>
                 <option value="srv_pull" data-level="infra" data-desc="Ubica el repo de la app, protege cambios locales, hace git pull, dependencias y migraciones, reinicia solo ese contenedor y verifica.">Servidor: traer cambios de git y redesplegar</option>
@@ -410,6 +445,7 @@
         <details id="d-opts" class="adv"><summary>⚙ Opciones de la misión <span class="muted" id="d-opts-sum"></span></summary><div id="d-opts-body"></div></details>
         <div id="d-reply"></div>
         <div id="d-steps"></div>
+        <div id="d-files"></div>
         <div id="d-atts"></div>
         <div id="d-changes"></div>
         <div id="d-comms"></div>

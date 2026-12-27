@@ -242,7 +242,31 @@ function scarif(ctx, x, y, w, h, t, seed) {
   }
 }
 
-export const SCENES = { space, deathstar, yavin, tatooine, coruscant, hoth, nevarro, mustafar, scarif };
+function orbital(ctx, x, y, w, h, t, seed, dept) {
+  sky(ctx, x, y, w, h, [[0, '#020617'], [1, '#254379']]);
+  stars(ctx, x, y, w, h, t, seed);
+  const sun = x + w * (0.28 + rand01(seed, 4) * 0.44);
+  glow(ctx, dept.color, 'cc', 38, sun, y + 18);
+  // Horizonte curvo con tres capas de atmósfera.
+  const cx = x + w * (0.3 + rand01(seed, 7) * 0.4);
+  for (const [offset, color] of [[0, '#409aea'], [2, '#c6ffff'], [3, '#3069a8'], [6, '#103257']]) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(cx, y + h + 32 + offset, w * 0.8, 49, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Convoy de transporte con dos escoltas.
+  const lead = x + mod(t * 12 + seed, w + 64) - 12;
+  for (const [dx, dy, length] of [[0, 0, 20], [-17, -5, 8], [-24, 5, 8]]) {
+    const sx = lead + dx, sy = y + 10 + dy;
+    px(ctx, sx - 5, sy, 5, 1, '#65eaff');
+    px(ctx, sx, sy - 1, length, 3, '#091526');
+    px(ctx, sx + 2, sy - 2, length / 2, 1, '#a6c4dd');
+    px(ctx, sx + length - 3, sy, 2, 1, dept.color);
+  }
+}
+
+export const SCENES = { space, deathstar, yavin, tatooine, coruscant, hoth, nevarro, mustafar, scarif, orbital };
 
 // ---------- emblemas 12x12 ----------
 const E = {

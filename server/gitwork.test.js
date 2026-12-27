@@ -19,6 +19,7 @@ process.env.HTDOCS_ROOT = htdocs;
 process.env.EXTRA_ROOTS = '';
 process.env.AGENTS_DIR = agentsDir;
 process.env.WORKTREES_DIR = worktrees;
+process.env.DELIVERABLES_DIR = join(tmp, 'entregas');
 
 const { openDb } = await import('./db.js');
 const { createRunner } = await import('./runner.js');

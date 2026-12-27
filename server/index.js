@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { existsSync, createReadStream } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
@@ -9,6 +9,9 @@ import { createRunner } from './runner.js';
 import { createScheduler, validateSpec } from './scheduler.js';
 import { TEMPLATES } from './templates.js';
 import { route } from './router.js';
+import { SPACES, agentSpaces, agentsIn } from '../public/spaces.js';
+import { installAgents, missingAgents } from './marketing-agents.js';
+import { viewHeaders, parseRange } from './deliverables.js';
 import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef } from './registry.js';
 import { ORCH_MODES, isOrchMode, leaderList, leaderFor, orchTag, listSuperAgents, saveSuperAgent, deleteSuperAgent } from './orchestration.js';
 import { exportBundle, readUpload, planImport, applyImport, scanSources, pickScanned, MAX_IMPORT } from './agents-io.js';
@@ -37,7 +40,7 @@ import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
 import { createVoiceModels } from './voice-models.js';
 import { createAudioStore } from './meeting-audio.js';
-import { checkUpload, saveFile, readStored, removeFile, removeTaskDir, isImage, extOf, MAX_FILE_BYTES, MAX_FILES_PER_TASK, MAX_TOTAL_BYTES } from './attachments.js';
+import { checkUpload, saveFile, readStored, removeFile, removeTaskDir, fileFor, isImage, extOf, MAX_FILE_BYTES, MAX_FILES_PER_TASK, MAX_TOTAL_BYTES } from './attachments.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const MANUAL_STATUSES = new Set(['backlog', 'review', 'done']); // el resto lo mueve el runner
@@ -116,7 +119,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -164,8 +167,25 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
   const sockets = new Set();
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const ws of sockets) if (ws.readyState === 1) ws.send(s); };
   const emit = (id, extra = {}) => { const task = db.getTask(id); if (task) broadcast({ type: 'task', task, ...extra }); };
-  const runner = createRunner(db, emit, { attachmentsDir, ...runnerOpts, providers, logger });
-  dispatcher ??= createDispatcher({ listAgents, agentsDir: config.agentsDir, logger, ask: (p) => askClaude(p, { spawnFn: runnerOpts.spawnFn }) });
+  const runner = createRunner(db, emit, { attachmentsDir, deliverablesDir, ...runnerOpts, providers, logger });
+  dispatcher ??= createDispatcher({ listAgents, agentsDir: config.agentsDir, logger, roster: (space, agents) => agentsIn(space, agents, db.agentSpaces()), ask: (p) => askClaude(p, { spawnFn: runnerOpts.spawnFn }) });
+  // ---------- modos de la oficina: sistemas y marketing ----------
+  /** Agentes con los modos en los que trabaja cada uno (la web muestra solo los del modo activo). */
+  const agentsWithSpaces = () => { const created = db.agentSpaces(); return listAgents().map((a) => ({ ...a, spaces: agentSpaces(a.name, created) })); };
+  const spacesInfo = () => {
+    const agents = agentsWithSpaces(); const s = db.spaces();
+    return { ...s, list: Object.values(SPACES).map((x) => ({ ...x, enabled: s.enabled.includes(x.id), agents: agents.filter((a) => a.spaces.includes(x.id)).length })), missing: missingAgents(agents.map((a) => a.name)) };
+  };
+  /** Crea los agentes de marketing que falten. Sin `all`, solo los que nunca se crearon: si borraste uno, se respeta. */
+  async function installMarketing(all = false) {
+    const before = all ? [] : db.installedAgents();
+    const names = await installAgents(config.agentsDir, missingAgents(listAgents().map((a) => a.name)).filter((n) => !before.includes(n)));
+    db.setInstalledAgents(names);
+    if (names.length) { db.audit('agent.create', null, `modo Marketing: ${names.join(', ')}`); logger.info(`Agentes de marketing creados (${names.length}): ${names.join(', ')}`); broadcast({ type: 'agents-changed' }); }
+    return names;
+  }
+  /** Al iniciar: si Marketing está en uso y una actualización trae agentes nuevos, se crean. */
+  const syncMarketing = () => (db.spaces().active === 'marketing' ? installMarketing() : Promise.resolve([]));
   const scheduler = createScheduler({ db, runner, emit, now, logger });
   voiceModels ??= createVoiceModels(config.voiceModelsDir, { onProgress: (models) => broadcast({ type: 'meeting-models', models }) });
   // Motores que pueden escribir las notas de una reunión: Claude Code y los proveedores de chat activos.
@@ -216,8 +236,10 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     for (const c of db.allChildren(id)) await purgeTask(c.id);
     runner.cancel(id);
     await runner.discardChanges(id).catch(() => {}); // sin cambios pendientes no hace nada
+    const files = db.deliverables(id).length;
     db.deleteTask(id);
     await dropAttachments(id);
+    if (files) await removeTaskDir(deliverablesDir, id).catch(() => {}); // sus archivos entregados
     broadcast({ type: 'deleted', id });
   }
   /** La papelera se vacía sola: lo que lleva más de TRASH_DAYS días se borra del todo. */
@@ -370,7 +392,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     if (method === 'GET' && url.pathname === '/api/state') {
       return send(res, 200, {
         office: officeInfo(),
-        tasks: db.listTasks(), agents: listAgents(), projects: listProjects(), stats: runner.stats(),
+        tasks: db.listTasks(), agents: agentsWithSpaces(), spaces: spacesInfo(), projects: listProjects(), stats: runner.stats(),
         engines_off: db.disabledEngines(), servers: publicServers(),
         settings: db.settings(), providers: publicProviders(providers), templates: TEMPLATES, schedules: db.schedules(), costs: costs(),
         messages: db.messages(150),
@@ -415,6 +437,57 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (method === 'GET') return send(res, 200, db.settings());
       if (method === 'PUT') {
         try { const s = db.setSettings(await readJson(req)); db.audit('settings.update', null, JSON.stringify(s)); logger.info('Ajustes actualizados'); runner.kick(); return send(res, 200, s); } catch (e) { return send(res, 400, { error: e.message }); }
+      }
+    }
+
+    // --- modos de la oficina ---
+    if (url.pathname === '/api/spaces') {
+      if (method === 'GET') return send(res, 200, spacesInfo());
+      if (method === 'PUT') {
+        const body = await readJson(req);
+        let s; try { s = db.setSpaces({ active: body.active, enabled: body.enabled }); } catch (e) { return send(res, 400, { error: e.message }); }
+        let created = [];
+        try { if (s.active === 'marketing') created = await installMarketing(); } catch (e) { logger.error(`No se pudieron crear los agentes de marketing: ${e.message}`); }
+        db.audit('spaces.update', null, `activo: ${s.active} · encendidos: ${s.enabled.join(', ')}`);
+        broadcast({ type: 'spaces' });
+        return send(res, 200, { ...spacesInfo(), created });
+      }
+    }
+    if (method === 'POST' && url.pathname === '/api/spaces/agents') {
+      const created = await installMarketing(true);
+      return send(res, 200, { ...spacesInfo(), created });
+    }
+
+    // --- archivos entregados por los agentes ---
+    if (method === 'GET' && url.pathname === '/api/files') return send(res, 200, db.library());
+    if ((r = m(/^\/api\/tasks\/(\d+)\/files$/)) && method === 'GET') {
+      const task = db.getTask(Number(r[1]));
+      if (!task) return send(res, 404, { error: 'No existe' });
+      const own = task.kind === 'objective' ? db.children(task.id).map((c) => c.id) : [task.id]; // un objetivo muestra lo que entregaron sus pasos
+      return send(res, 200, own.flatMap((id) => db.deliverables(id)).map(({ sha: _sha, ...f }) => f));
+    }
+    if ((r = m(/^\/api\/files\/(\d+)$/))) {
+      const f = db.getDeliverable(Number(r[1]));
+      if (!f) return send(res, 404, { error: 'Ese archivo ya no existe' });
+      if (method === 'DELETE') {
+        db.deleteDeliverable(f.id);
+        await removeFile(deliverablesDir, f).catch(() => {});
+        db.audit('file.delete', f.task_id, f.name);
+        broadcast({ type: 'files', task_id: f.task_id });
+        return send(res, 200, { ok: true });
+      }
+      if (method === 'GET') {
+        const path = fileFor(deliverablesDir, f);
+        let size;
+        try { size = (await stat(path)).size; } catch { return send(res, 404, { error: 'El archivo ya no está en disco' }); }
+        const range = parseRange(req.headers.range, size);
+        const headers = viewHeaders(f, url.searchParams.get('download') === '1');
+        if (range === 'bad') { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': range ? range.end - range.start + 1 : size, ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${size}` } : {}) });
+        const stream = createReadStream(path, range ?? {});
+        stream.on('error', () => res.destroy());
+        res.on('close', () => stream.destroy());
+        return stream.pipe(res);
       }
     }
 
@@ -678,17 +751,19 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
         if (probe.error) return send(res, 400, { error: probe.error });
       }
       let choice = null;
+      const space = db.spaces().active;
       const suggested = auto ? modeAgent(body.mode, listAgents()) : null; // el modo ya dice quién (p. ej. «Nueva función Laravel» → laravel)
       if (suggested) choice = { agent: suggested, reason: `lo sugiere el modo «${modeLabel(body.mode)}»`, created: null };
       else if (auto) {
-        try { choice = await dispatcher.choose({ title: body.title, description: body.description ?? '', project: body.project || null, mode: levelOf(body.mode ?? 'read') }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
+        try { choice = await dispatcher.choose({ title: body.title, description: body.description ?? '', project: body.project || null, mode: levelOf(body.mode ?? 'read'), space }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
       }
       if (choice) body = { ...body, agent: choice.agent };
       const { error, value } = validate(body);
       if (error) return send(res, 400, { error });
       const chain = parseChain(body.review, value.agent);
       if (chain.error) return send(res, 400, { error: chain.error });
-      const task = db.createTask({ ...value, chain: chain.value });
+      if (choice?.created && space !== 'sistemas') db.setAgentSpace(choice.created.name, space); // el agente nuevo es de este modo
+      const task = db.createTask({ ...value, chain: chain.value, space });
       db.audit('task.create', task.id, `${task.agent} ${task.project ?? ''}`);
       if (choice) {
         if (choice.created) db.audit('agent.create', task.id, `${choice.created.name}: ${choice.created.description}`);
@@ -710,7 +785,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (!(title + description).trim()) return send(res, 200, { agent: null, sure: false });
       const sug = modeAgent(body.mode, listAgents());
       if (sug) return send(res, 200, { agent: sug, description: listAgents().find((a) => a.name === sug)?.description ?? '', sure: true, byMode: true });
-      return send(res, 200, dispatcher.preview?.({ title, description, mode: levelOf(body.mode ?? 'read') }) ?? { agent: null, sure: false });
+      return send(res, 200, dispatcher.preview?.({ title, description, mode: levelOf(body.mode ?? 'read'), space: db.spaces().active }) ?? { agent: null, sure: false });
     }
     // --- infraestructura: el agente pide ejecutar un comando; lo fuerte espera tu aprobación ---
     if (url.pathname === '/api/infra/exec' && method === 'POST') {
@@ -873,7 +948,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     // ---------- orquestación: individual / sincronizada (líder del mapa) / personalizada (super agentes) ----------
     const orchState = (skin) => ({
       mode: db.orchestration(), modes: ORCH_MODES, leaders: leaderList(), leader: leaderFor(skin),
-      supers: listSuperAgents(config.agentsDir), agents: listAgents().map((a) => ({ name: a.name, description: a.description, tools: a.tools })),
+      supers: listSuperAgents(config.agentsDir), agents: agentsWithSpaces(),
     });
     if (method === 'GET' && url.pathname === '/api/orchestration') return send(res, 200, orchState(url.searchParams.get('skin')));
     if (method === 'PUT' && url.pathname === '/api/orchestration') {
@@ -1167,13 +1242,14 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     return runner.down();
   }
 
-  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, meetings };
+  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, meetings };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { // vale en Windows y en Linux (Docker)
-  const { server, scheduler, logger, refreshDown, purgeOldTrash } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
+  const { server, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
   server.listen(config.port, config.host, () => {
     scheduler.start();
+    syncMarketing().catch((e) => logger.error(`No se pudieron crear los agentes de marketing: ${e.message}`));
     purgeOldTrash().catch((e) => logger.warn(`Papelera: ${e.message}`)); setInterval(() => purgeOldTrash().catch(() => {}), 6 * 3600_000).unref();
     refreshDown(); setInterval(refreshDown, 15_000).unref(); // monitor de servidores locales (solo en producción, no en tests)
     // Bot de Telegram opcional: habla con esta misma API por localhost, así reutiliza todas sus validaciones.

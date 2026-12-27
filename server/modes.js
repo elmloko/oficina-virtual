@@ -66,6 +66,40 @@ export const MODE_INFO = {
     prompt: 'Modo documentación. Escribe en español la documentación pedida (README, manual de usuario, guía de instalación o despliegue, documentación de API…) en Markdown, lista para guardar: propósito, requisitos, instalación, configuración (variables de entorno sin valores secretos), uso con ejemplos, y solución de problemas frecuentes. Básate solo en lo que ves o te dan; marca con «(por confirmar)» lo que no puedas comprobar.',
   },
 
+  // Marketing (modo de oficina «Marketing»): entregan piezas terminadas, como archivo cuando es lo natural
+  mk_campaign: {
+    label: 'Campaña completa', level: 'read', agent: 'estratega-marketing',
+    prompt: 'Modo campaña. Entrega: 1) objetivo y KPI; 2) público y mensaje central; 3) canales y reparto del presupuesto (si te lo dieron); 4) piezas necesarias por canal; 5) calendario como archivo CSV (fecha, canal, pieza, texto, responsable); 6) cómo medir y qué ajustar. Entrega también el plan completo como archivo Markdown.',
+  },
+  mk_ads: {
+    label: 'Anuncios (Google, Meta, TikTok…)', level: 'read', agent: 'publicidad',
+    prompt: 'Modo anuncios. Para cada plataforma pedida escribe al menos 3 versiones para pruebas A/B con titular, texto, descripción y llamada a la acción, indicando el número de caracteres; sugiere segmentación y la imagen o video que acompaña. Si son más de 6 anuncios, entrégalos además como archivo CSV.',
+  },
+  mk_social: {
+    label: 'Publicaciones y calendario de redes', level: 'read', agent: 'redes-sociales',
+    prompt: 'Modo redes sociales. Entrega las publicaciones listas para copiar: red, formato, gancho, texto, llamada a la acción, hashtags e idea visual. Si piden un calendario, entrégalo como archivo CSV (fecha, hora sugerida, red, formato, texto, hashtags, pieza visual).',
+  },
+  mk_content: {
+    label: 'Artículo o contenido con SEO', level: 'read', agent: 'contenido',
+    prompt: 'Modo contenido. Escribe la pieza completa y terminada con título, introducción con gancho, subtítulos, cuerpo y llamada a la acción. Añade título SEO (hasta 60 caracteres), metadescripción (hasta 155), palabra clave principal y secundarias. Entrégala como archivo Markdown.',
+  },
+  mk_email: {
+    label: 'Correo o boletín', level: 'read', agent: 'email-marketing',
+    prompt: 'Modo email. Entrega 3 opciones de asunto, preencabezado, el cuerpo completo y la llamada a la acción, y el correo maquetado como archivo HTML compatible con clientes de correo (tablas, estilos en línea, 600 px de ancho, texto alternativo y enlace de baja).',
+  },
+  mk_image: {
+    label: 'Imagen, banner o pieza gráfica', level: 'read', agent: 'creador-imagenes',
+    prompt: 'Modo imagen. Entrega la pieza terminada como archivo SVG (con width, height y viewBox del formato pedido; si no lo indican, 1080x1080), con todo dentro del archivo y sin recursos externos. Si hace falta una fotografía o ilustración realista, entrega además un archivo de texto con el prompt para un generador de imágenes y di claramente que esa imagen no está generada.',
+  },
+  mk_video: {
+    label: 'Video: guion, storyboard y subtítulos', level: 'read', agent: 'creador-videos',
+    prompt: 'Modo video. Entrega: 1) archivo Markdown con guion y storyboard en tabla (segundo, plano, acción, locución, texto en pantalla, música); 2) archivo SRT con los subtítulos; 3) prompts por escena para un generador de video. Aclara que el MP4 no está renderizado y con qué herramienta montarlo.',
+  },
+  mk_report: {
+    label: 'Análisis de resultados o competencia', level: 'read', agent: 'analista-marketing',
+    prompt: 'Modo analítica de marketing. Trabaja con los datos que te den (o información pública con su fuente). Entrega: resumen en tres frases, tabla de métricas con su fórmula, qué funciona y qué no, en qué paso del embudo se pierde gente y 3 a 5 acciones priorizadas por impacto y esfuerzo. Nunca completes datos que faltan: dilo.',
+  },
+
   // Editan el proyecto
   fix: {
     label: 'Arreglar un error en el proyecto', level: 'edit', agent: 'depurador',

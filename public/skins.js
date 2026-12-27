@@ -207,5 +207,22 @@ export function resolveSkin(choice, date = new Date()) {
   return skinById(choice) ?? DEFAULT_SKIN;
 }
 
-export const deptView = (dept, skin) => ({ ...dept, label: skin.labels[dept.id] ?? dept.label, color: skin.deptColors[dept.id] ?? dept.color });
+// Cubierta orbital propia, con luces y uniformes del skin activo.
+export function stageFor(skin, space) {
+  if (space !== 'marketing') return skin;
+  return {
+    ...skin,
+    space,
+    scene: 'orbital',
+    void: '#030913',
+    wall: '#23394b', wallLine: '#091521', frame: '#102333',
+    floor: { a: '#203547', b: '#192c3d', joint: '#0a1925' },
+    desk: { top: '#56748a', topHi: skin.holo, body: '#243f53', bodyDark: '#122534', leg: '#101d2b' },
+    title: 'COMANDO GALÁCTICO',
+    opsLabel: 'Puente de Campañas',
+    opsPanel: 'ESTADO DEL COMANDO',
+  };
+}
+
+export const deptView = (dept, skin) => ({ ...dept, label: skin.labels[dept.id] ?? dept.label, color: skin.deptColors[dept.look ?? dept.id] ?? dept.color });
 export const DEPT_IDS = DEPARTMENTS.map((d) => d.id);

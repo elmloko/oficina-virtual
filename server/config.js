@@ -74,6 +74,7 @@ export const config = {
   // Copias aisladas (git worktree) de las misiones que editan archivos; fuera de los proyectos.
   worktreesDir: process.env.WORKTREES_DIR || join(root, 'data', 'worktrees'),
   attachmentsDir: process.env.ATTACHMENTS_DIR || join(root, 'data', 'attachments'),
+  deliverablesDir: process.env.DELIVERABLES_DIR || join(root, 'data', 'entregas'), // copia de los archivos que entregan los agentes
   meetingsDir: process.env.MEETINGS_DIR || join(root, 'data', 'reuniones'), // audio de las reuniones
   voiceModelsDir: process.env.VOICE_MODELS_DIR || join(root, 'data', 'modelos-voz'), // «Reunión»: transcripción y voces, en local
 };

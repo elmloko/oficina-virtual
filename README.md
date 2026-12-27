@@ -28,6 +28,23 @@ Clásico · Imperio (Estrella de la Muerte) · Rebelión (Yavin 4) · Tatooine �
 
 La elección se guarda en el navegador de cada equipo; `?skin=sith` fuerza uno por URL. Para crear otro skin, añade una entrada en `public/skins.js` (las pruebas validan contraste, escena, emblema y atuendos).
 
+## Modos de la oficina: Sistemas y Comando Galáctico (Marketing)
+
+El conmutador de la cabecera cambia toda la oficina. Cada modo tiene sus agentes, salas, tablero y bandeja. En Sistemas el skin cambia el escenario completo. Comando Galáctico conserva su puente orbital y adopta los colores, el emblema y los atuendos del skin elegido.
+
+- **Encender y apagar**: **Sistema → Ajustes y rutinas → Modos de la oficina**. Siempre queda al menos uno encendido y apagar no borra nada. Con uno solo encendido, el conmutador desaparece.
+- **Agentes de marketing**: la primera vez que entras se crean 51 en tu carpeta de agentes (`AGENTS_DIR`), repartidos en siete salas: dirección, publicidad, contenido, redes, imagen, video y analítica. Si una actualización trae agentes nuevos y el modo está en uso, se crean al iniciar la oficina. Nunca reemplaza uno tuyo; si borras alguno no reaparece, salvo que pulses «Crear los que faltan».
+- Las misiones anteriores a esta función son de Sistemas. Lo que está en curso en el otro modo sigue, y sus pendientes se ven como un número en el conmutador.
+- **Imágenes y video**: no hay un generador integrado. Los agentes entregan SVG, HTML, guiones, subtítulos y prompts; no crean fotos ni MP4.
+
+## Archivos que entregan los agentes
+
+En los dos modos, cada archivo aparece en el chat debajo de la respuesta que lo trajo, en el panel de la misión y en la vista **Archivos** (con filtros por modo, tipo y agente).
+
+- Llegan de tres formas: escritos en la respuesta (cualquier motor, solo texto: md, csv, html, svg, srt…), guardados en la carpeta de la misión, o creados en el proyecto por un agente que edita.
+- La oficina guarda una copia en `data/entregas/<misión>/` (`DELIVERABLES_DIR` para cambiarlo), hasta 50 MB por archivo. Si el agente lo corrige, se guarda como versión nueva. Quitar un archivo borra solo esa copia.
+- Nunca se copian archivos ocultos, `.env`, claves ni certificados. Las páginas HTML se ven aisladas y sin ejecutar scripts.
+
 ## Responder a un agente
 
 Al tocar un avatar se abre su panel: misión actual con registro en vivo, **última respuesta** y historial. Bajo la última respuesta (y dentro de cada misión terminada del historial) hay un campo para contestarle (Enter envía, Shift+Enter hace salto de línea): la misma misión se vuelve a ejecutar y el agente continúa con la conversación como contexto (`POST /api/tasks/:id/reply`).

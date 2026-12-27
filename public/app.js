@@ -1,11 +1,13 @@
-import { setupSkins } from './skin-picker.js';
+import { setupSkins, paintUi } from './skin-picker.js';
 import { agentPortrait, initAgentPortraits } from './portraits.js';
 // UI sin build. Todo texto de usuario entra por textContent (nunca innerHTML).
 import { createOffice } from './office.js';
 import { getLeaderSprite } from './leader-sprites.js';
 import { createSupersUi } from './supers-ui.js';
-import { deptView } from './skins.js';
-import { DEPARTMENTS } from './office-layout.js';
+import { deptView, stageFor } from './skins.js';
+import { deptsOf } from './office-layout.js';
+import { DEFAULT_SPACE, SPACES, spaceOfTask } from './spaces.js';
+import { createFilesUi, filesByAnswer } from './files-ui.js';
 import { attentionItems, transition, KIND_LABEL } from './attention.js';
 import { INBOX_KIND, preview as inboxPreview, chatThread, seenKey } from './inbox.js';
 import { createAlerts, SOUNDS } from './alerts.js';
@@ -81,7 +83,7 @@ function renderResult(node, text, empty = '') {
 }
 
 const state = {
-  tasks: new Map(), agents: [], projects: [], providers: [], system: null, logs: [], stats: null, settings: {}, templates: [], schedules: [], costs: null, messages: [], flights: [], lastMsg: null,
+  tasks: new Map(), agents: [], allAgents: [], space: DEFAULT_SPACE, spaces: null, projects: [], providers: [], system: null, logs: [], stats: null, settings: {}, templates: [], schedules: [], costs: null, messages: [], flights: [], lastMsg: null,
   open: null, view: 'office', agentOpen: null, agentLive: null, booted: false,
 };
 
@@ -128,6 +130,9 @@ const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e)
 const money = (n) => `$${(n ?? 0).toFixed(n && n < 0.1 ? 3 : 2)}`;
 const children = (id) => [...state.tasks.values()].filter((t) => t.parent_id === id).sort((a, b) => a.id - b.id);
 
+/** Misiones del modo de oficina activo (las del otro modo siguen su curso y se ven al cambiar). */
+const myTasks = () => [...state.tasks.values()].filter((t) => spaceOfTask(t) === state.space);
+
 // ---------- vistas ----------
 function showView(v) {
   state.view = v;
@@ -136,6 +141,7 @@ function showView(v) {
   requestAnimationFrame(fitOffice);
   if (v === 'costs') refreshCosts();
   if (v === 'trash') refreshTrash();
+  if (v === 'files') filesUi.refresh();
   clearInterval(showView.timer);
   if (v === 'system') { refreshSystem(); showView.timer = setInterval(refreshSystem, 2000); }
   render();
@@ -297,12 +303,13 @@ function render() {
   const eng = (name, key) => (off.includes(key) ? `${name} apagado` : `${name} ${s.active[key] ?? 0}/${s.limit?.[key] ?? '?'}`);
   $('#stats').textContent = s ? `${eng('Claude Code', 'claude')} · ${eng('Ollama', 'ollama')} · ${eng('Codex', 'codex')} · ${lmStatus() ? `LM Studio ${lmStatus()}${lmStatus() === 'activo' ? ` ${s.active.lmstudio ?? 0}/${s.limit?.lmstudio ?? 1}` : ''} · ` : ''}${s.waiting} en espera${s.paused ? ' · COLA EN PAUSA' : ''}` : '';
   const apiActive = s ? Object.entries(s.active).filter(([k]) => !['claude', 'ollama', 'codex', 'lmstudio'].includes(k)).reduce((a, [, v]) => a + v, 0) : 0;
-  office.update({ agents: state.agents, tasks: [...state.tasks.values()], stats: s ? { ...s, off, apiActive, apiLimit: s.limit?.api ?? 1 } : null });
+  office.update({ space: state.space, agents: state.agents, tasks: myTasks(), stats: s ? { ...s, off, apiActive, apiLimit: s.limit?.api ?? 1 } : null });
   office.setComms({ links: activeLinks(state.tasks), flights: state.flights });
   paintComms();
   if (state.view === 'system') renderComms();
-  const attn = attentionItems([...state.tasks.values()]);
+  const attn = attentionItems(myTasks());
   paintBadge(attn.length);
+  paintSpaceSwitch();
   if (state.view === 'attention') renderAttention(attn);
   if (state.view === 'office') renderInbox(attn);
   if (state.view === 'board') renderBoard();
@@ -371,7 +378,7 @@ function renderComms() {
 // ---------- tablero ----------
 // ---------- búsqueda y filtros del tablero ----------
 const boardFilter = { q: '', agent: '', project: '', status: '' };
-const filteredTasks = () => filterTasks([...state.tasks.values()], boardFilter);
+const filteredTasks = () => filterTasks(myTasks(), boardFilter);
 
 function download(name, text, type = 'text/markdown;charset=utf-8') {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -421,7 +428,7 @@ function renderBoard() {
   const board = $('#board');
   board.replaceChildren();
   const visible = filteredTasks();
-  $('#f-count').textContent = isFiltering(boardFilter) ? `${visible.length} de ${state.tasks.size}` : '';
+  $('#f-count').textContent = isFiltering(boardFilter) ? `${visible.length} de ${myTasks().length}` : '';
   for (const [status, label] of COLUMNS) {
     const tasks = visible.filter((t) => t.status === status && !t.parent_id).sort((a, b) => b.id - a.id);
     // los pasos de un plan se muestran dentro de su objetivo y también sueltos, para seguimiento global
@@ -458,7 +465,7 @@ function card(t) {
   if (t.mode === 'edit') meta.append(el('span', { className: 'tag edit', textContent: 'edita' }));
   if (t.mode === 'infra') meta.append(el('span', { className: 'tag', textContent: 'infra' }));
   if (t.mode === 'full') meta.append(el('span', { className: 'tag edit', textContent: '⚡ control total' }));
-  const MODE_TAG = { explain: 'explica', review: 'revisa', write: 'redacta', ideas: 'ideas', summary: 'resume', translate: 'traduce', debug_plan: 'diagnostica', sql: 'SQL', diplomado: 'diplomado', excel_help: 'Excel', compare: 'compara', docs: 'documenta', fix: 'arregla', laravel: 'Laravel', ui: 'interfaz', tests: 'tests', srv_status: 'estado', srv_pull: 'git pull', srv_web: 'HTTPS', srv_fix: 'emergencia', pc_setup: 'instala', local_ai: 'IA local', excel_files: 'Excel' };
+  const MODE_TAG = { explain: 'explica', review: 'revisa', write: 'redacta', ideas: 'ideas', summary: 'resume', translate: 'traduce', debug_plan: 'diagnostica', sql: 'SQL', diplomado: 'diplomado', excel_help: 'Excel', compare: 'compara', docs: 'documenta', fix: 'arregla', laravel: 'Laravel', ui: 'interfaz', tests: 'tests', srv_status: 'estado', srv_pull: 'git pull', srv_web: 'HTTPS', srv_fix: 'emergencia', pc_setup: 'instala', local_ai: 'IA local', excel_files: 'Excel', mk_campaign: 'campaña', mk_ads: 'anuncios', mk_social: 'redes', mk_content: 'contenido', mk_email: 'correo', mk_image: 'imagen', mk_video: 'video', mk_report: 'métricas' };
   const kind = t.recipe || t.mode;
   if (MODE_TAG[kind]) meta.append(el('span', { className: 'tag', textContent: MODE_TAG[kind], title: MODE_ES[kind] }));
   if (kids.length) meta.append(el('span', { textContent: `pasos ${kids.filter((k) => ['review', 'done'].includes(k.status)).length}/${kids.length}` }));
@@ -516,6 +523,7 @@ function drawer(t) {
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
   $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
   renderResult($('#d-result'), t.result);
+  renderIfChanged($('#d-files'), [t.id, t.status, t.finished_at, filesRev], () => [filesUi.block(t)]);
   $('#d-instr').replaceChildren(...instructionBlocks(t));
   const act = $('#d-actions');
   act.replaceChildren();
@@ -639,7 +647,7 @@ function optionsPanel(t) {
   const nf = $('#new-form');
   const clone = (sel, name, value) => { const s = sel.cloneNode(true); s.name = name; s.removeAttribute('id'); for (const o of s.options) o.disabled = false; s.value = value; return s; };
   const f = el('form', { className: 'opts-form' });
-  const agent = el('select', { name: 'agent' }, ...state.agents.map((a) => el('option', { value: a.name, textContent: a.name, title: a.description ?? '' })));
+  const agent = el('select', { name: 'agent' }, ...(state.agents.some((a) => a.name === t.agent) ? state.agents : state.allAgents).map((a) => el('option', { value: a.name, textContent: a.name, title: a.description ?? '' })));
   agent.value = t.agent;
   const project = clone(nf.project, 'project', t.project ?? '');
   const mode = clone(nf.mode, 'mode', t.recipe || t.mode);
@@ -658,7 +666,7 @@ function optionsPanel(t) {
     modelSlot.replaceChildren(el('label', {}, 'Modelo ', m));
   };
   modelField();
-  const names = new Set(state.agents.map((a) => a.name));
+  const names = new Set(state.allAgents.map((a) => a.name));
   const reviewers = el('div', { className: 'chks' }, ...REVIEWERS.filter(([n]) => names.has(n)).map(([n, why]) => el('label', { className: 'chk', title: why }, el('input', { type: 'checkbox', name: 'review', value: n, checked: t.chain.includes(n) }), el('span', { textContent: n }))));
   const syncLimits = () => { // en un servidor solo modos de servidor; un revisor no puede ser el mismo agente
     const srv = String(project.value).startsWith('srv:');
@@ -890,7 +898,7 @@ async function fillHistoryBody(body, t) {
   try { events = await api(`/api/tasks/${t.id}/events`); } catch (e) { body.replaceChildren(el('div', { className: 'h-err', textContent: e.message })); return; }
   const parts = [];
   if (t.error) parts.push(el('div', { className: 'h-err', textContent: `Error: ${t.error}` }));
-  parts.push(el('h3', { textContent: 'Resultado' }), renderResult(el('div', { className: 'h-result' }), t.result, 'Sin resultado.'));
+  parts.push(el('h3', { textContent: 'Resultado' }), renderResult(el('div', { className: 'h-result' }), t.result, 'Sin resultado.'), filesUi.block(t));
   if (events.length) {
     const log = el('div', { className: 'h-log' });
     for (const ev of events.slice(-40)) appendLine(log, ev, t);
@@ -1021,6 +1029,7 @@ function lastSection(t) {
       el('div', { className: 'h-body' },
         ...(t.error ? [el('div', { className: 'h-err', textContent: `Error: ${t.error}` })] : []),
         renderResult(el('div', { className: 'h-result' }), t.result, 'Sin resultado.'),
+        filesUi.block(t),
         ...(changesBlock(t) ? [changesBlock(t)] : []),
         replyForm(t))),
   ];
@@ -1061,8 +1070,8 @@ async function renderAgent() {
   };
 
   if (sigs.head !== agentUi.sig.head) {
-    const info = state.agents.find((a) => a.name === name);
-    const dept = DEPARTMENTS.find((d) => d.agents.includes(name));
+    const info = state.allAgents.find((a) => a.name === name);
+    const dept = deptsOf(state.space).find((d) => d.agents.includes(name));
     $('#a-portrait').replaceChildren(agentPortrait(name));
     $('#a-title').textContent = name;
     $('#a-stats').textContent = agentStats(name);
@@ -2108,12 +2117,12 @@ const AG_STATUS = { nuevo: ['Nuevo', 'ok'], importado: ['Importado', 'ok'], igua
 function renderAgentsCard() {
   const box = $('#ag-list');
   if (!box) return;
-  const names = new Set(state.agents.map((a) => a.name));
+  const names = new Set(state.allAgents.map((a) => a.name));
   for (const n of agentsUi.selected) if (!names.has(n)) agentsUi.selected.delete(n);
-  $('#ag-count').textContent = `(${state.agents.length})`;
+  $('#ag-count').textContent = `(${state.allAgents.length})`;
   $('#ag-export-sel').hidden = !agentsUi.selected.size;
   $('#ag-export-sel').textContent = `⬇ Exportar seleccionados (${agentsUi.selected.size})`;
-  box.replaceChildren(el('h3', { textContent: 'Tus agentes' }), state.agents.length ? el('ul', { className: 'ag-rows' }, ...state.agents.map((a) => {
+  box.replaceChildren(el('h3', { textContent: 'Tus agentes' }), state.allAgents.length ? el('ul', { className: 'ag-rows' }, ...state.allAgents.map((a) => {
     const cb = el('input', { type: 'checkbox', checked: agentsUi.selected.has(a.name), ariaLabel: `Seleccionar ${a.name} para exportar` });
     cb.onchange = () => { cb.checked ? agentsUi.selected.add(a.name) : agentsUi.selected.delete(a.name); renderAgentsCard(); };
     return el('li', {}, el('label', { className: 'ag-row' }, cb, el('b', { className: 'agent-label' }, agentPortrait(a.name), a.name),
@@ -2278,6 +2287,7 @@ const supersUi = createSupersUi({
   giveTask: (name) => openTaskDialog((f) => { f.agent.value = name; updateWho(true); syncAdvSummary(); }),
   canEditTools: (tools) => canEditTools(tools),
   skin: () => appliedSkin,
+  space: () => state.space,
 });
 
 function setupOrchestration() {
@@ -2386,6 +2396,89 @@ function setupOfficeCard() {
   $('#office-reload').onclick = () => location.reload();
 }
 
+// ---------- modos de la oficina: sistemas y marketing ----------
+/** Datos de los modos y agentes que llegan del servidor. Uno anterior a esta función no los manda: queda solo sistemas. */
+function applySpaces(spaces, agents = state.allAgents) {
+  state.spaces = spaces ?? null;
+  state.allAgents = agents;
+  const next = spaces?.active ?? DEFAULT_SPACE;
+  const mine = agents.filter((a) => !a.spaces || a.spaces.includes(next));
+  state.agents = mine.length ? mine : agents;
+  if (next !== state.space) {
+    state.space = next; state.spaceDirty = true;
+    closeAgent(); state.open = null; $('#drawer').hidden = true; // los paneles abiertos eran de la otra oficina
+    if ($('#inbox-chat')) { inbox.open = null; inbox.sig = ''; inbox.chatSig = ''; $('#inbox-chat').hidden = true; $('#inbox-list').hidden = false; }
+    for (const k of ['agent', 'project', 'status', 'q']) { boardFilter[k] = ''; $(`#f-${k}`).value = ''; }
+    paintStage();
+    filesUi.setSpace(next);
+    renderOrch();
+  }
+  for (const n of document.querySelectorAll('#new-form [data-space]')) n.hidden = n.dataset.space !== state.space; // modos de trabajo propios de cada oficina
+  const mode = $('#new-form').mode;
+  if (mode.selectedOptions[0]?.closest('[hidden]')) { mode.value = 'read'; mode.dispatchEvent(new Event('change', { bubbles: true })); }
+  renderSpacesCard();
+}
+
+async function setSpaces(patch, message) {
+  const r = await apiPut('/api/spaces', patch);
+  await refreshState();
+  toast(`${message}${r.created?.length ? ` · ${r.created.length} agentes nuevos creados` : ''}`, false);
+}
+const useSpace = (id) => setSpaces({ active: id }, `${SPACES[id].icon} Oficina en modo ${SPACES[id].label}`);
+
+/** Conmutador de la cabecera (solo si hay más de un modo encendido), con lo pendiente en el otro modo. */
+function paintSpaceSwitch() {
+  const box = $('#space-switch');
+  const on = state.spaces?.enabled ?? [];
+  box.hidden = on.length < 2;
+  const items = attentionItems([...state.tasks.values()]);
+  const rows = on.map((id) => [id, id === state.space, id === state.space ? 0 : items.filter((i) => spaceOfTask(i.task) === id).length]);
+  renderIfChanged(box, rows, () => rows.map(([id, active, n]) => {
+    const b = el('button', { type: 'button', title: SPACES[id].tagline, onclick: guard(() => (active ? null : useSpace(id))) }, `${SPACES[id].icon} ${SPACES[id].label}`, ...(n ? [el('span', { className: 'badge', textContent: String(n), title: `${n} pendiente(s) en este modo` })] : []));
+    b.setAttribute('aria-pressed', String(active));
+    return b;
+  }));
+}
+
+/** Sistema → Ajustes: encender, apagar y elegir los modos de la oficina. */
+function renderSpacesCard() {
+  const s = state.spaces;
+  const live = (id) => [...state.tasks.values()].filter((t) => spaceOfTask(t) === id && ['running', 'queued'].includes(t.status)).length;
+  const counts = s ? Object.fromEntries(s.list.map((x) => [x.id, live(x.id)])) : null;
+  renderIfChanged($('#spaces-list'), [s, counts], () => (s ? s.list.map((x) => {
+    const active = s.active === x.id;
+    const last = x.enabled && s.enabled.length === 1;
+    const sw = switchBtn(x.enabled, last ? 'Es el único modo encendido: enciende otro antes de apagarlo' : x.enabled ? `Apagar el modo ${x.label}` : `Encender el modo ${x.label}`, async () => {
+      if (x.enabled && counts[x.id] && !(await confirmDialog(`Apagar ${x.label}`, `Hay ${counts[x.id]} misión(es) de este modo en curso o en espera. Seguirán hasta terminar, pero no las verás hasta volver a encenderlo.`))) return;
+      await setSpaces({ enabled: { [x.id]: !x.enabled } }, `Modo ${x.label} ${x.enabled ? 'apagado' : 'encendido'}`);
+    });
+    sw.disabled = last;
+    sw.setAttribute('aria-label', `Modo ${x.label}`);
+    const missing = x.id === 'marketing' && x.enabled ? s.missing.length : 0;
+    return el('div', { className: `space-row${x.enabled ? '' : ' off'}${active ? ' active' : ''}` },
+      el('span', { className: 'sp-icon', textContent: x.icon }),
+      el('div', { className: 'sp-info' }, el('b', { textContent: x.label }), el('span', { className: 'muted', textContent: x.tagline }),
+        el('span', { className: 'muted', textContent: [`${x.agents} agentes`, counts[x.id] && `${counts[x.id]} misión(es) en curso`, missing && `faltan ${missing} por crear`].filter(Boolean).join(' · ') })),
+      ...(missing ? [el('button', { type: 'button', textContent: 'Crear los que faltan', title: `Crea en tu carpeta de agentes: ${s.missing.join(', ')}. No reemplaza ninguno tuyo.`, onclick: guard(async () => { const r = await post('/api/spaces/agents'); await refreshState(); toast(`${r.created.length} agentes creados`, false); }) })] : []),
+      active ? el('span', { className: 'chip ok', textContent: 'En uso' }) : el('button', { type: 'button', textContent: 'Usar este modo', disabled: !x.enabled, onclick: guard(() => useSpace(x.id)) }),
+      sw);
+  }) : [el('p', { className: 'hint', textContent: 'El servidor en marcha es anterior a esta función: reinicia la oficina (pestaña Resumen → Reiniciar).' })]));
+}
+
+// ---------- archivos entregados ----------
+let filesRev = 0; // cambia cuando llegan o se quitan archivos: los paneles abiertos se vuelven a pintar
+const filesUi = createFilesUi({
+  el, $, api, toast, guard, confirmDialog, fmtSize, agentPortrait, renderResult,
+  when: (ts) => parseTs(ts).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+  openTask: (id) => openDrawer(id), spaces: () => Object.values(SPACES),
+});
+function filesChanged() {
+  filesRev++; filesUi.forget();
+  inbox.chatSig = ''; agentUi.sig.last = '';
+  if (state.view === 'files') filesUi.refresh();
+  render();
+}
+
 // ---------- datos en vivo ----------
 let office;
 async function refreshState() {
@@ -2395,14 +2488,16 @@ async function refreshState() {
   state.enginesOff = s.engines_off ?? [];
   state.messages = s.messages ?? state.messages;
   state.servers = s.servers ?? state.servers ?? [];
-  Object.assign(state, { agents: s.agents, projects: s.projects, providers: s.providers ?? [], stats: s.stats, settings: s.settings, templates: s.templates, schedules: s.schedules, costs: s.costs });
+  applySpaces(s.spaces, s.agents);
+  Object.assign(state, { projects: s.projects, providers: s.providers ?? [], stats: s.stats, settings: s.settings, templates: s.templates, schedules: s.schedules, costs: s.costs });
+  const spaceChanged = state.spaceDirty; state.spaceDirty = false;
   trackServer(s.office);
   const before = state.tasks;
   state.tasks = new Map(s.tasks.map((t) => [t.id, t]));
   if (state.booted) for (const t of s.tasks) handleTransition(before.get(t.id)?.status, t); // por si el WebSocket se perdió un cambio
   state.booted = true;
   if (!state.modelInfo) refreshModels();
-  if (provChanged && openTaskDialog) { fillSelects(); fillBoardTools(); } // un proveedor nuevo aparece en el selector sin recargar
+  if ((provChanged || spaceChanged) && openTaskDialog) { fillSelects(); fillBoardTools(); } // un proveedor nuevo aparece en el selector sin recargar
   render();
 }
 
@@ -2453,6 +2548,7 @@ function connect() {
       const prevStatus = state.tasks.get(m.task.id)?.status;
       state.tasks.set(m.task.id, m.task);
       handleTransition(prevStatus, m.task);
+      if (m.files) filesChanged();
       if (m.message) onMessage(m.message);
       if (m.event && state.open === m.task.id) logLine(m.event);
       if (m.event && state.agentLive === m.task.id) appendLine($('#a-log'), m.event, state.tasks.get(m.task.id));
@@ -2469,6 +2565,10 @@ function connect() {
       state.tasks.delete(m.id);
       if (state.open === m.id) state.open = null;
       render();
+    } else if (m.type === 'spaces') {
+      refreshState().catch(() => {}); // cambiaste de modo en otra pestaña
+    } else if (m.type === 'files') {
+      filesChanged();
     } else if (m.type === 'trash') {
       refreshTrash();
     } else if (m.type === 'vault') {
@@ -2495,13 +2595,21 @@ function paintBadge(n) {
   document.title = n ? `(${n}) ${baseTitle}` : baseTitle;
 }
 
+function paintStage() {
+  if (!appliedSkin) return;
+  const stage = stageFor(appliedSkin, state.space);
+  paintUi(stage.ui);
+  document.documentElement.dataset.space = state.space;
+  $('#brand').textContent = stage.title;
+  baseTitle = `${stage.title} · Oficina Virtual`;
+  paintBadge(attnCount);
+  office?.setSkin(stage);
+}
+
 function applySkin(sk, choice, announce) {
   if (sk !== appliedSkin) {
     appliedSkin = sk;
-    $('#brand').textContent = sk.title;
-    baseTitle = `${sk.title} · Oficina Virtual`;
-    paintBadge(attnCount);
-    office?.setSkin(sk);
+    paintStage();
     renderOrch(); // el líder cambia con el mapa
     if (state.agentOpen) renderAgent(); // el nombre de la sala cambia con el skin
   }
@@ -2580,7 +2688,7 @@ $('#attention-list').addEventListener('focusout', () => setTimeout(() => { if (a
 const GROUPS = [['question', 'Te hacen una pregunta'], ['failed', 'Fallidas'], ['plan', 'Planes por lanzar'], ['review', 'Por revisar']];
 const since = (ts) => { if (!ts) return ''; const m = Math.max(0, Math.round((Date.now() - parseTs(ts)) / 60000)); return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
 
-function renderAttention(items = attentionItems([...state.tasks.values()])) {
+function renderAttention(items = attentionItems(myTasks())) {
   const box = $('#attention-list');
   if (box.contains(document.activeElement) && document.activeElement.matches('textarea')) { attn.dirty = true; return; } // no pisar lo que se está escribiendo
   attn.dirty = false;
@@ -2621,7 +2729,7 @@ function attnCard({ kind, task: t }) {
   if (kind !== 'plan') {
     const cb = el('input', { type: 'checkbox', checked: attn.selected.has(t.id) });
     cb.setAttribute('aria-label', `Seleccionar #${t.id}`);
-    cb.onchange = () => { cb.checked ? attn.selected.add(t.id) : attn.selected.delete(t.id); renderBulk(attentionItems([...state.tasks.values()])); };
+    cb.onchange = () => { cb.checked ? attn.selected.add(t.id) : attn.selected.delete(t.id); renderBulk(attentionItems(myTasks())); };
     head.append(cb);
   }
   head.append(el('strong', { textContent: `#${t.id} ${t.title}` }));
@@ -2728,7 +2836,8 @@ async function renderInboxChat() {
   inbox.chatSig = sig;
   if (['review', 'done', 'failed'].includes(t.status)) { inbox.seen.add(seenKey(t)); saveInbox(); }
   let events = [];
-  try { events = await api(`/api/tasks/${t.id}/events`); } catch { /* sin historial: se muestra lo que hay */ }
+  const [evs, files] = await Promise.all([api(`/api/tasks/${t.id}/events`).catch(() => []), filesUi.filesOf(t)]); // sin historial: se muestra lo que hay
+  events = evs;
   if (inbox.open !== t.id || inbox.chatSig !== sig) return; // cambió mientras cargaba
   const who = t.kind === 'objective' ? coordName(t) : t.agent;
   const back = el('button', { type: 'button', textContent: '←', title: 'Volver a la bandeja' });
@@ -2743,7 +2852,10 @@ async function renderInboxChat() {
   const thread = el('div', { className: 'ic-thread' });
   thread.setAttribute('role', 'log');
   thread.setAttribute('aria-label', `Conversación con ${who}`);
-  for (const b of chatThread(t, events)) {
+  const talk = chatThread(t, events);
+  const given = filesByAnswer(t.kind === 'objective' ? files.map((f) => ({ ...f, turn: Infinity })) : files, talk.filter((b) => b.who === 'agent').length);
+  let answer = 0;
+  for (const b of talk) {
     const long = b.text.length > 600; // las respuestas largas se pliegan: «Ver todo» las abre dentro de la burbuja
     const bubble = el('div', { className: `bubble ${b.who}${long ? ' long' : ''}` },
       ...(b.first ? [el('span', { className: 'tag', textContent: 'instrucciones' })] : []),
@@ -2760,7 +2872,10 @@ async function renderInboxChat() {
       bubble.append(more);
     }
     thread.append(bubble);
+    if (b.who === 'agent') { const mine = given[answer]; given[answer++] = []; if (mine?.length) thread.append(filesUi.strip(mine)); } // los archivos van justo debajo de la respuesta que los trajo
   }
+  const rest = given.flat();
+  if (rest.length) thread.append(filesUi.strip(rest));
   const act = el('div', { className: 'ic-actions' });
   if (t.status === 'failed') {
     const retry = el('button', { type: 'button', className: 'primary', textContent: 'Reintentar' });
@@ -2791,6 +2906,7 @@ initAgentPortraits(() => state.agentOpen);
 setupSkins(applySkin);
 setupAlerts();
 setupInbox();
+filesUi.setup();
 await refreshState();
 setupForms();
 showView('office');

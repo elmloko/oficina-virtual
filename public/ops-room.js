@@ -82,7 +82,7 @@ function desk(ctx, cx, y, w, t, busy, skin) {
 // La escena ocupa la franja entre el ventanal y el panel «Estado de la flota» (y+54 … y+162).
 function drawLeaderOffice(ctx, room, hq, tasks, t, skin, spots) {
   const { x, y, w } = room;
-  const [, decor] = OFFICES[hq.leader.id] ?? OFFICES.clasico;
+  const [, decor] = officeOf(hq);
   const load = orchLoad(tasks, 'synced');
   const busy = load.running > 0;
   ctx.save(); ctx.beginPath(); ctx.rect(x + 2, y + 54, w - 4, 108); ctx.clip(); ctx.translate(0, -30); decor(ctx, x, y, t, skin); ctx.restore();
@@ -131,7 +131,7 @@ function bigDesk(ctx, cx, y, w, t, busy, skin) {
 
 function bigLeaderOffice(ctx, room, hq, tasks, t, skin, spots) {
   const { x, y, w } = room;
-  const [, decor] = OFFICES[hq.leader.id] ?? OFFICES.clasico;
+  const [, decor] = officeOf(hq);
   const load = orchLoad(tasks, 'synced');
   const busy = load.running > 0;
   decor(ctx, x, y, t, skin);
@@ -166,7 +166,8 @@ function bigWorkshop(ctx, room, hq, tasks, t, skin, spots) {
   if (shown.length <= 2 && load.objectives) bigPlate(ctx, x + w / 2, y + 250, `Repartiendo ${load.objectives} objetivo(s)`, '#e8eeff', w - 24);
 }
 
-export const hqTitle = (hq) => (hq.mode === 'synced' ? (OFFICES[hq.leader.id] ?? OFFICES.clasico)[0] : 'TALLER DE SUPER AGENTES');
+const officeOf = (hq) => OFFICES[hq.leader.id] ?? OFFICES.clasico;
+export const hqTitle = (hq, skin) => (hq.mode === 'synced' ? officeOf(hq)[0] : 'TALLER DE SUPER AGENTES');
 
 /** Dibuja el interior de la sala y devuelve las zonas donde se puede hacer clic. */
 export function drawHq(ctx, room, hq, tasks, t, skin, compact = true) {

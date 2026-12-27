@@ -8,3 +8,4 @@ const dir = join(mkdtempSync(join(tmpdir(), 'oficina-agents-')), 'agents');
 mkdirSync(dir);
 for (const name of ['backend', 'devops', 'docs', 'summarizer']) writeFileSync(join(dir, `${name}.md`), `---\nname: ${name}\ndescription: "${name} de prueba"\n---\ncuerpo\n`);
 process.env.AGENTS_DIR = dir;
+process.env.DELIVERABLES_DIR = join(dir, '..', 'entregas'); // los archivos entregados en los tests nunca van a data/entregas

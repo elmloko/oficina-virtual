@@ -1,0 +1,189 @@
+// Archivos que entregan los agentes: tarjetas en el chat, visor y biblioteca (vista «Archivos»).
+// Las funciones de arriba son puras (sin DOM) para poder probarlas. Todo texto entra por textContent.
+export const KINDS = [
+  ['image', '🖼', 'Imágenes', 'png jpg jpeg gif webp avif svg'],
+  ['video', '🎬', 'Videos', 'mp4 webm mov'],
+  ['audio', '🎵', 'Audio', 'mp3 wav ogg m4a'],
+  ['web', '🌐', 'Páginas web', 'html htm'],
+  ['doc', '📄', 'Documentos', 'pdf md txt docx pptx srt vtt'],
+  ['data', '📊', 'Tablas y datos', 'csv json xlsx xml'],
+  ['other', '📦', 'Código y otros', ''],
+];
+const KIND_BY_EXT = new Map(KINDS.flatMap(([k, , , exts]) => exts.split(' ').filter(Boolean).map((e) => [e, k])));
+const TEXT = new Set('md txt srt vtt csv json xml css js ts php py sql yml yaml sh ps1 bat ini log jsx tsx vue java cs'.split(' '));
+export const extOf = (name) => (/\.([a-z0-9]{1,12})$/i.exec(name)?.[1] ?? '').toLowerCase();
+export const kindOf = (name) => KIND_BY_EXT.get(extOf(name)) ?? 'other';
+export const iconOf = (name) => KINDS.find(([k]) => k === kindOf(name))[1];
+export const baseName = (name) => String(name).split('/').pop();
+
+/** Solo la última versión de cada archivo de cada misión (la lista viene de la más reciente a la más antigua). */
+export function latestFiles(list) {
+  const seen = new Set();
+  return [...list].sort((a, b) => b.id - a.id).filter((f) => { const k = `${f.task_id}/${f.name}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+export function filterFiles(list, { q = '', kind = '', space = '', agent = '' } = {}) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((f) => (!kind || kindOf(f.name) === kind) && (!space || f.space === space) && (!agent || f.agent === agent)
+    && words.every((w) => `${f.name} ${f.title} ${f.agent} #${f.task_id}`.toLowerCase().includes(w)));
+}
+
+/** Reparte los archivos entre las `answers` respuestas del agente: cada uno va en la burbuja en la que lo entregó. */
+export function filesByAnswer(files, answers) {
+  const out = Array.from({ length: Math.max(1, answers) }, () => []);
+  for (const f of files) out[Math.min(f.turn, out.length - 1)].push(f);
+  return out;
+}
+
+/** CSV → filas (comillas dobles, separador «,» «;» o tabulador según la primera línea). */
+export function parseCsv(text, max = 500) {
+  const first = text.split('\n', 1)[0];
+  const sep = [';', '\t', ','].map((s) => [s, first.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = []; let cell = ''; let quoted = false;
+  for (let i = 0; i < text.length && rows.length < max; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c; }
+    else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); if (row.some((x) => x.trim())) rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (rows.length < max) { row.push(cell); if (row.some((x) => x.trim())) rows.push(row); }
+  return rows;
+}
+
+const url = (f) => `/api/files/${f.id}`;
+const NO_SUPPORT = 'El servidor en marcha es anterior a esta función: reinicia la oficina (Sistema → Resumen → Reiniciar).';
+
+/** deps: { el, $, api, toast, guard, confirmDialog, fmtSize, when, agentPortrait, renderResult, openTask(id), spaces() } */
+export function createFilesUi(deps) {
+  const { el, $, api } = deps;
+  const byTask = new Map(); // `${id}:${terminó}` → promesa con sus archivos
+  const filter = { q: '', kind: '', space: '', agent: '' };
+  let library = null; let error = ''; let sig = '';
+
+  const filesOf = (t) => {
+    const key = `${t.id}:${t.finished_at ?? ''}:${t.status}`;
+    if (!byTask.has(key)) byTask.set(key, api(`/api/tasks/${t.id}/files`).catch(() => { byTask.delete(key); return []; }));
+    return byTask.get(key);
+  };
+  const button = (text, title, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: text, title, onclick: deps.guard(fn) });
+  const downloadLink = (f) => { const a = el('a', { className: 'btn', href: `${url(f)}?download=1`, textContent: '⬇', title: `Descargar ${baseName(f.name)}` }); a.setAttribute('download', baseName(f.name)); a.setAttribute('aria-label', `Descargar ${baseName(f.name)}`); return a; };
+
+  /** Miniatura: la imagen, el primer cuadro del video o un icono. */
+  function thumb(f) {
+    const kind = kindOf(f.name);
+    if (kind === 'image') return el('img', { src: url(f), alt: '', loading: 'lazy' });
+    if (kind === 'video') { const v = el('video', { src: `${url(f)}#t=0.5`, preload: 'metadata', muted: true }); v.tabIndex = -1; return v; }
+    return el('span', { className: 'fi-icon' }, el('span', { textContent: iconOf(f.name) }), el('small', { textContent: extOf(f.name).toUpperCase() || '—' }));
+  }
+
+  function card(f, { full = false } = {}) {
+    const open = el('button', { type: 'button', className: 'fi-open', title: `Ver ${f.name}`, onclick: () => view(f) }, thumb(f));
+    open.setAttribute('aria-label', `Ver ${f.name}`);
+    const meta = [deps.fmtSize(f.size), f.version > 1 && `versión ${f.version}`].filter(Boolean).join(' · ');
+    return el('div', { className: `file-card${full ? ' full' : ''}` }, open,
+      el('div', { className: 'fi-info' },
+        el('b', { textContent: baseName(f.name), title: f.name }),
+        el('span', { className: 'muted', textContent: full ? `${meta} · ${deps.when(f.created_at)}` : meta }),
+        ...(full ? [el('span', { className: 'fi-who' }, deps.agentPortrait(f.agent), el('span', { textContent: f.agent })), button(`#${f.task_id} ${f.title}`, 'Abrir la misión y su chat', () => deps.openTask(f.task_id), 'mini-link')] : [])),
+      el('div', { className: 'fi-act' }, button('Ver', `Ver ${f.name}`, () => view(f)), downloadLink(f),
+        ...(full ? [button('🗑', 'Quitar de la biblioteca', () => remove(f), 'danger')] : [])));
+  }
+
+  const strip = (files) => el('div', { className: 'chat-files' }, ...files.map((f) => card(f)));
+
+  /** Bloque «Archivos» de una misión para los paneles: aparece solo si entregó algo. */
+  function block(t) {
+    const box = el('div', { className: 'files-block', hidden: true });
+    filesOf(t).then((all) => { const files = latestFiles(all); if (files.length) { box.hidden = false; box.replaceChildren(el('h3', { textContent: `Archivos entregados (${files.length})` }), strip(files)); } });
+    return box;
+  }
+
+  async function remove(f) {
+    if (!(await deps.confirmDialog('Quitar archivo', `Se borrará la copia de «${f.name}» guardada en la oficina. Si el agente lo dejó en una carpeta tuya, ese archivo no se toca.`))) return;
+    await api(url(f), { method: 'DELETE' });
+    deps.toast('Archivo quitado', false);
+    await refresh();
+  }
+
+  // ---------- visor ----------
+  async function content(f) {
+    const kind = kindOf(f.name);
+    if (kind === 'image') return el('img', { src: url(f), alt: f.name });
+    if (kind === 'video') return el('video', { src: url(f), controls: true });
+    if (kind === 'audio') return el('audio', { src: url(f), controls: true });
+    if (kind === 'web' || extOf(f.name) === 'pdf') {
+      const frame = el('iframe', { src: url(f), title: f.name });
+      if (kind === 'web') frame.setAttribute('sandbox', ''); // la página se ve, pero sus scripts no se ejecutan
+      return frame;
+    }
+    if (!TEXT.has(extOf(f.name))) return el('p', { className: 'empty', textContent: 'Este tipo de archivo no se puede ver aquí: descárgalo para abrirlo.' });
+    const res = await fetch(url(f));
+    if (!res.ok) throw new Error('El archivo ya no está disponible');
+    const text = await res.text();
+    if (extOf(f.name) === 'md') return deps.renderResult(el('div', { className: 'fv-text' }), text, '(vacío)');
+    if (extOf(f.name) === 'csv') {
+      const [head = [], ...rows] = parseCsv(text);
+      return el('div', { className: 'fv-table' }, el('table', {}, el('thead', {}, el('tr', {}, ...head.map((c) => el('th', { textContent: c })))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', { textContent: c })))))));
+    }
+    return el('pre', { className: 'fv-text', textContent: text });
+  }
+
+  async function view(f) {
+    const d = $('#file-view'); const box = $('#fv-body');
+    $('#fv-title').textContent = baseName(f.name);
+    $('#fv-meta').textContent = [f.agent, deps.fmtSize(f.size), f.version > 1 && `versión ${f.version}`, kindOf(f.name) === 'web' && 'vista segura, sin scripts: descárgala para verla completa'].filter(Boolean).join(' · ');
+    $('#fv-actions').replaceChildren(downloadLink(f), el('a', { className: 'btn', href: url(f), target: '_blank', rel: 'noopener', textContent: '↗ Pestaña nueva' }));
+    box.replaceChildren(el('p', { className: 'empty', textContent: 'Cargando…' }));
+    d.dataset.file = String(f.id);
+    if (!d.open) d.showModal();
+    let node;
+    try { node = await content(f); } catch (e) { node = el('p', { className: 'empty', textContent: e.message }); }
+    if (d.dataset.file === String(f.id)) box.replaceChildren(node); // pudiste abrir otro mientras cargaba
+  }
+
+  // ---------- biblioteca ----------
+  async function refresh() {
+    byTask.clear();
+    try { library = await api('/api/files'); error = ''; } catch (e) { library = []; error = e.status === 404 ? NO_SUPPORT : e.message; }
+    render();
+  }
+
+  function render() {
+    if (!library) return;
+    const all = latestFiles(library);
+    const inSpace = filterFiles(all, { space: filter.space });
+    const agents = [...new Set(inSpace.map((f) => f.agent))].sort();
+    if (filter.agent && !agents.includes(filter.agent)) filter.agent = '';
+    const shown = filterFiles(all, filter);
+    const next = JSON.stringify([filter, error, all.length, shown.map((f) => f.id)]);
+    if (next === sig) return;
+    sig = next;
+    $('#fl-agent').replaceChildren(el('option', { value: '', textContent: 'Todos los agentes' }), ...agents.map((a) => el('option', { value: a, textContent: a })));
+    $('#fl-agent').value = filter.agent;
+    $('#fl-space').value = filter.space;
+    $('#fl-kinds').replaceChildren(...[['', '', 'Todo'], ...KINDS].map(([k, icon, label]) => {
+      const n = k ? inSpace.filter((f) => kindOf(f.name) === k).length : inSpace.length;
+      if (k && !n && filter.kind !== k) return null;
+      const b = el('button', { type: 'button', textContent: `${icon} ${label} (${n})`.trim(), onclick: () => { filter.kind = k; render(); } });
+      b.setAttribute('aria-pressed', String(filter.kind === k));
+      return b;
+    }).filter(Boolean));
+    $('#fl-count').textContent = shown.length === inSpace.length ? '' : `${shown.length} de ${inSpace.length}`;
+    $('#fl-list').replaceChildren(...(shown.length ? shown.map((f) => card(f, { full: true })) : [el('p', { className: 'empty', textContent: error || (inSpace.length ? 'Nada coincide con el filtro.' : 'Aún no hay archivos. Cuando un agente te entregue uno (una imagen, un guion, una tabla…) aparecerá en su chat y también aquí.') })]));
+  }
+
+  function setup() {
+    const sel = $('#fl-space');
+    sel.replaceChildren(el('option', { value: '', textContent: 'Todos los modos' }), ...deps.spaces().map((s) => el('option', { value: s.id, textContent: `${s.icon} ${s.label}` })));
+    $('#fl-q').addEventListener('input', (e) => { filter.q = e.target.value; render(); });
+    sel.onchange = () => { filter.space = sel.value; render(); };
+    $('#fl-agent').onchange = (e) => { filter.agent = e.target.value; render(); };
+    const d = $('#file-view');
+    for (const b of d.querySelectorAll('[data-close]')) b.onclick = () => d.close();
+    d.addEventListener('close', () => { if (d.open) return; delete d.dataset.file; $('#fv-body').replaceChildren(); }); // detiene el video; si ya abriste otro archivo, no lo toca
+  }
+
+  return { filesOf, strip, block, refresh, render, setup, view, forget: () => byTask.clear(), setSpace: (s) => { filter.space = s; filter.agent = ''; render(); } };
+}

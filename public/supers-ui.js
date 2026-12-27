@@ -1,5 +1,5 @@
 // Constructor de super agentes (Sistema → Orquestación): plantillas, buscador de personalidades, vista previa y tarjetas.
-import { DEPARTMENTS, deptOf } from './office-layout.js';
+import { deptsOf, deptOf } from './office-layout.js';
 import { COSTUME_NAMES, COLORS, getSuperSprite } from './super-look.js';
 
 export const TEMPLATES = [
@@ -9,6 +9,15 @@ export const TEMPLATES = [
   { icon: '📝', label: 'Documentos', name: 'documentos', theme: 'Documentación e informes', sources: ['docs', 'reporter', 'translator'], costume: 'protocol', color: '#e8c84a' },
   { icon: '🔎', label: 'Consultas', name: 'consultas', theme: 'Responder consultas e investigar', sources: ['researcher', 'analyst', 'summarizer'], costume: 'sage', color: '#8a68e0', readonly: true },
   { icon: '🚀', label: 'DevOps', name: 'devops-pro', theme: 'CI/CD, contenedores y despliegues', sources: ['devops', 'cicd', 'k8s'], costume: 'trooper', color: '#e0553a' },
+];
+/** Plantillas del modo marketing. */
+export const MARKETING_TEMPLATES = [
+  { icon: '📣', label: 'Campañas', name: 'campanas', theme: 'Campañas de principio a fin', sources: ['estratega-marketing', 'publicidad', 'analista-marketing'], costume: 'officer', color: '#ff9a3c' },
+  { icon: '📱', label: 'Redes y contenido', name: 'redes-contenido', theme: 'Contenido y redes sociales', sources: ['contenido', 'redes-sociales', 'community-manager', 'seo'], costume: 'scout', color: '#3ac8c0' },
+  { icon: '🎨', label: 'Estudio creativo', name: 'estudio-creativo', theme: 'Imágenes, guiones y video', sources: ['creador-imagenes', 'creador-videos', 'guionista', 'brand'], costume: 'sage', color: '#d85aa8' },
+  { icon: '🎯', label: 'Anuncios pagados', name: 'anuncios-pagados', theme: 'Publicidad en todas las plataformas', sources: ['google-ads', 'meta-ads', 'tiktok-ads', 'remarketing'], costume: 'officer', color: '#ff6b5a' },
+  { icon: '🚀', label: 'Lanzamiento', name: 'lanzamiento', theme: 'Lanzar un producto', sources: ['lanzamientos', 'relaciones-publicas', 'promociones', 'copy-ventas'], costume: 'scout', color: '#ffc94a' },
+  { icon: '🔎', label: 'Mercado y medición', name: 'mercado-medicion', theme: 'Cliente, competencia y resultados', sources: ['investigador-mercado', 'competencia', 'cliente-ideal', 'medicion-web'], costume: 'sage', color: '#7cc4ff' },
 ];
 export const TONES = { '': 'Normal', directo: 'Directo', didactico: 'Didáctico', estricto: 'Estricto', creativo: 'Creativo' };
 const MAX = 8;
@@ -54,7 +63,7 @@ export function createSupersUi(deps) {
   function renderTemplates(d) {
     const have = new Set(d.agents.map((a) => a.name));
     $('#sup-templates').replaceChildren(
-      ...TEMPLATES.map((t) => ({ ...t, sources: t.sources.filter((s) => have.has(s)) })).filter((t) => t.sources.length >= 2).map((t) => {
+      ...(deps.space() === 'marketing' ? MARKETING_TEMPLATES : TEMPLATES).map((t) => ({ ...t, sources: t.sources.filter((s) => have.has(s)) })).filter((t) => t.sources.length >= 2).map((t) => {
         const taken = d.supers.some((s) => s.name === t.name);
         return button('sup-tpl', `${t.icon} ${t.label}`, () => load({ ...t, name: taken ? `${t.name}-2` : t.name }), { title: `Junta: ${t.sources.join(', ')}` });
       }),
@@ -65,11 +74,11 @@ export function createSupersUi(deps) {
   function renderPick() {
     const d = deps.getData();
     const q = query.trim().toLowerCase();
-    const list = d.agents.filter((a) => a.name !== editing && a.name !== draft.name && (!q || `${a.name} ${a.description}`.toLowerCase().includes(q)));
+    const list = d.agents.filter((a) => (!a.spaces || a.spaces.includes(deps.space())) && a.name !== editing && a.name !== draft.name && (!q || `${a.name} ${a.description}`.toLowerCase().includes(q)));
     $('#sup-chosen').replaceChildren(el('b', { textContent: `${draft.sources.length}/${MAX}` }),
       ...(draft.sources.length ? draft.sources.map((n) => button('sup-chip on', `${n} ✕`, () => toggleSource(n), { title: `Quitar ${n}` })) : [el('span', { className: 'muted', textContent: 'Elige al menos 2 personalidades' })]));
-    $('#sup-pick').replaceChildren(...DEPARTMENTS.map((dept) => {
-      const mine = list.filter((a) => deptOf(a.name) === dept.id);
+    $('#sup-pick').replaceChildren(...deptsOf(deps.space()).map((dept) => {
+      const mine = list.filter((a) => deptOf(a.name, deps.space()) === dept.id);
       if (!mine.length) return null;
       const title = el('h4', { textContent: dept.label });
       title.style.color = dept.color;

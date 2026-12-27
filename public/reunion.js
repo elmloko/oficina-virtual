@@ -1,5 +1,5 @@
 // Pestaña «Reuniones»: captura el micrófono (y el sonido de la PC si se comparte), manda el audio al servidor local y muestra quién dice qué.
-import { setupSkins } from './skin-picker.js';
+import { paintUi, setupSkins } from './skin-picker.js';
 import { choosePortrait } from './portraits.js';
 import { speakerName, clock, turns, talkTime, meetingToText, meetingToMarkdown, notesToMarkdown, noteSections, withNames, splitCitations, pickLanguage, turnTranslation, lineAt, pendingTasks, taskMission } from './meeting-text.js';
 import { createPlayer } from './meeting-player.js';
@@ -127,7 +127,8 @@ const roomScene = createScene($('#room-scene'), () => {
   return { crew: cur ? voices(cur).slice(0, 8).map((n) => ({ id: cast[n], color: colorName(n), talk: n === now })) : [], active: now != null || (soon?.id === cur?.id && !!soon) };
 }, 2);
 let firstSkin = true;
-setupSkins(() => {
+setupSkins((sk) => {
+  paintUi(sk.ui);
   if (!firstSkin) { homeScene.draw(); roomScene.draw(); }
   firstSkin = false;
 });

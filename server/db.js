@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { config } from './config.js';
 import { meetingStore } from './meetings.js';
+import { DEFAULT_SPACE, SPACES, SPACE_IDS } from '../public/spaces.js';
 
 export const STATUSES = ['backlog', 'queued', 'running', 'review', 'done', 'failed'];
 
@@ -68,6 +69,18 @@ export function openDb(file = config.dbFile) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_att_task ON attachments(task_id, id);
+    CREATE TABLE IF NOT EXISTS deliverables (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      sha TEXT NOT NULL,
+      turn INTEGER NOT NULL DEFAULT 0,
+      version INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_deliv_task ON deliverables(task_id, id);
     CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id INTEGER NOT NULL,
@@ -134,6 +147,8 @@ export function openDb(file = config.dbFile) {
   addColumnIfMissing(db, 'tasks', 'autorun', 'INTEGER'); // objetivo: lanzar el plan solo si ningún paso edita
   addColumnIfMissing(db, 'tasks', 'orch', 'TEXT'); // orquestación del objetivo: «synced:<skin>» (líder del mapa) o «custom» (super agentes); vacío = individual
   addColumnIfMissing(db, 'tasks', 'recipe', 'TEXT'); // modo de trabajo que actúa (fix, laravel, srv_pull…): «mode» guarda su permiso
+  addColumnIfMissing(db, 'tasks', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`); // modo de la oficina al que pertenece: sistemas | marketing
+  addColumnIfMissing(db, 'schedules', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`);
   addColumnIfMissing(db, 'tasks', 'reply_text', 'TEXT'); // respuesta del usuario en vuelo (o cancelada, lista para editar)
 
   db.exec("UPDATE approvals SET status='expired', decided_at=datetime('now') WHERE status='pending'"); // al reiniciar nadie sigue esperando
@@ -165,6 +180,13 @@ export function openDb(file = config.dbFile) {
     att: db.prepare('SELECT * FROM attachments WHERE id = ?'),
     addAtt: db.prepare('INSERT INTO attachments (task_id, name, mime, size) VALUES (?, ?, ?, ?) RETURNING *'),
     delAtt: db.prepare('DELETE FROM attachments WHERE id = ?'),
+    delivs: db.prepare('SELECT * FROM deliverables WHERE task_id = ? ORDER BY id'),
+    deliv: db.prepare('SELECT * FROM deliverables WHERE id = ?'),
+    lastDeliv: db.prepare('SELECT * FROM deliverables WHERE task_id = ? AND name = ? ORDER BY id DESC LIMIT 1'),
+    addDeliv: db.prepare('INSERT INTO deliverables (task_id, name, mime, size, sha, turn, version) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *'),
+    delDeliv: db.prepare('DELETE FROM deliverables WHERE id = ?'),
+    library: db.prepare(`SELECT d.id, d.task_id, d.name, d.mime, d.size, d.turn, d.version, d.created_at, t.title, t.agent, t.space, t.project
+                          FROM deliverables d JOIN tasks t ON t.id = d.task_id WHERE t.deleted_at IS NULL ORDER BY d.id DESC LIMIT ?`),
     addEvent: db.prepare('INSERT INTO events (task_id, kind, text) VALUES (?, ?, ?) RETURNING *'),
     events: db.prepare('SELECT * FROM events WHERE task_id = ? ORDER BY id'),
     userHistory: db.prepare(`SELECT text, MAX(id) AS last FROM events WHERE kind = 'user' GROUP BY text ORDER BY last DESC LIMIT ?`),
@@ -194,11 +216,13 @@ export function openDb(file = config.dbFile) {
   return {
     raw: db,
     createTask(t) {
-      const row = db.prepare(`INSERT INTO tasks (title, description, project, agent, engine, mode, parent_id, depends_on, kind, schedule_id, model, chain, review_of, consult_of, recipe, orch)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+      const origin = t.parent_id ?? t.review_of ?? t.consult_of; // pasos, revisiones y consultas siguen en el modo de su misión
+      const space = t.space ?? (origin ? q.get.get(origin)?.space : null) ?? this.spaces().active;
+      const row = db.prepare(`INSERT INTO tasks (title, description, project, agent, engine, mode, parent_id, depends_on, kind, schedule_id, model, chain, review_of, consult_of, recipe, orch, space)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
         .get(t.title, t.description ?? '', t.project ?? null, t.agent, t.engine ?? 'auto', t.mode ?? 'read',
           t.parent_id ?? null, JSON.stringify(t.depends_on ?? []), t.kind ?? 'task', t.schedule_id ?? null, t.model ?? null,
-          JSON.stringify(t.chain ?? []), t.review_of ?? null, t.consult_of ?? null, t.recipe ?? null, t.orch ?? null);
+          JSON.stringify(t.chain ?? []), t.review_of ?? null, t.consult_of ?? null, t.recipe ?? null, t.orch ?? null, space);
       return parseTask(row);
     },
     /** Permisos que pide el agente en modo infraestructura (comandos fuertes). */
@@ -229,6 +253,13 @@ export function openDb(file = config.dbFile) {
     getAttachment: (id) => q.att.get(id),
     addAttachment: (taskId, name, mime, size) => q.addAtt.get(taskId, name, mime, size),
     deleteAttachment: (id) => q.delAtt.run(id).changes > 0,
+    /** Archivos que entregó el agente (cada versión es una fila; `turn` = número de respuesta a la que pertenece). */
+    deliverables: (taskId) => q.delivs.all(taskId),
+    getDeliverable: (id) => q.deliv.get(id),
+    lastDeliverable: (taskId, name) => q.lastDeliv.get(taskId, name) ?? null,
+    addDeliverable: (d) => q.addDeliv.get(d.task_id, d.name, d.mime, d.size, d.sha, d.turn ?? 0, d.version ?? 1),
+    deleteDeliverable: (id) => q.delDeliv.run(id).changes > 0,
+    library: (limit = 1000) => q.library.all(limit),
     events: (id) => q.events.all(id),
     /** Lo que escribiste a los agentes (de todas las misiones), el más reciente primero y sin repetidos: para recuperarlo con ↑. */
     userHistory: (limit = 100) => q.userHistory.all(limit).map((r) => r.text),
@@ -313,6 +344,40 @@ export function openDb(file = config.dbFile) {
       q.setSetting.run('engine_models', JSON.stringify(cur));
       return cur;
     },
+    /** Modos de la oficina: { enabled: [ids], active }. Siempre hay al menos uno encendido y el activo es uno de ellos. */
+    spaces() {
+      let v = {};
+      try { v = JSON.parse(q.getSetting.get('spaces')?.value ?? '{}') ?? {}; } catch { /* ajuste dañado: ambos encendidos */ }
+      const list = Array.isArray(v.enabled) ? SPACE_IDS.filter((s) => v.enabled.includes(s)) : [];
+      const enabled = list.length ? list : [...SPACE_IDS];
+      return { enabled, active: enabled.includes(v.active) ? v.active : enabled[0] };
+    },
+    /** Cambia el modo activo y/o enciende o apaga modos: { active?, enabled?: { [modo]: boolean } }. */
+    setSpaces({ active, enabled = {} } = {}) {
+      const cur = this.spaces();
+      const on = new Set(cur.enabled);
+      for (const [s, v] of Object.entries(enabled ?? {})) {
+        if (!Object.hasOwn(SPACES, s) || typeof v !== 'boolean') throw new Error('Modo de oficina inválido');
+        if (v) on.add(s); else on.delete(s);
+      }
+      if (!on.size) throw new Error('Debe quedar al menos un modo encendido');
+      if (active !== undefined && !Object.hasOwn(SPACES, active)) throw new Error('Modo de oficina inválido');
+      if (active !== undefined && !on.has(active)) throw new Error(`El modo ${SPACES[active].label} está apagado: enciéndelo primero`);
+      const next = { enabled: SPACE_IDS.filter((s) => on.has(s)), active: active ?? cur.active };
+      if (!on.has(next.active)) next.active = next.enabled[0];
+      q.setSetting.run('spaces', JSON.stringify(next));
+      return next;
+    },
+    /** Agentes que la oficina creó sobre la marcha en un modo distinto de sistemas: { nombre: modo }. */
+    agentSpaces() {
+      try { const v = JSON.parse(q.getSetting.get('agent_spaces')?.value ?? '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+    },
+    setAgentSpace(name, space) { q.setSetting.run('agent_spaces', JSON.stringify({ ...this.agentSpaces(), [name]: space })); },
+    /** Agentes de marketing ya creados alguna vez: si borras uno, no vuelve a aparecer solo. */
+    installedAgents() {
+      try { const v = JSON.parse(q.getSetting.get('space_agents_installed')?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+    },
+    setInstalledAgents(names) { q.setSetting.run('space_agents_installed', JSON.stringify([...new Set([...this.installedAgents(), ...names])])); },
     /** Modo de orquestación elegido: individual (por defecto), synced o custom. */
     orchestration() {
       const v = q.getSetting.get('orchestration')?.value;
@@ -362,9 +427,9 @@ export function openDb(file = config.dbFile) {
     schedules: () => q.schedules.all().map((s) => ({ ...s, spec: JSON.parse(s.spec), enabled: !!s.enabled })),
     getSchedule: (id) => { const s = q.schedule.get(id); return s ? { ...s, spec: JSON.parse(s.spec), enabled: !!s.enabled } : null; },
     createSchedule(s) {
-      const row = db.prepare(`INSERT INTO schedules (name, spec, project, agent, engine, title, description, last_run)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-        .get(s.name, JSON.stringify(s.spec), s.project ?? null, s.agent, s.engine ?? 'auto', s.title, s.description ?? '', s.last_run ?? new Date().toISOString());
+      const row = db.prepare(`INSERT INTO schedules (name, spec, project, agent, engine, title, description, last_run, space)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+        .get(s.name, JSON.stringify(s.spec), s.project ?? null, s.agent, s.engine ?? 'auto', s.title, s.description ?? '', s.last_run ?? new Date().toISOString(), s.space ?? this.spaces().active);
       return this.getSchedule(row.id);
     },
     updateSchedule(id, patch) {

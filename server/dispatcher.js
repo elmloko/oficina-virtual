@@ -65,6 +65,57 @@ export const HINTS = {
   'pr-writer': 'commit pull request mensaje cambios',
   'figma-to-code': 'figma diseno codigo componente',
   'ux-researcher': 'usabilidad ux heuristica usuarios flujo',
+  'estratega-marketing': 'estrategia posicionamiento campana publico lanzamiento kpi embudo marketing plan',
+  publicidad: 'publicidad anuncio google meta segmentacion pauta facebook ads',
+  'email-marketing': 'correo email boletin newsletter secuencia suscriptores asunto',
+  contenido: 'articulo blog contenido editorial guia caso',
+  seo: 'seo posicionamiento buscador palabras clave metadescripcion google',
+  'redes-sociales': 'redes instagram tiktok linkedin facebook publicacion post carrusel hashtags historia',
+  'community-manager': 'comunidad comentario resena seguidores queja respuesta crisis',
+  'creador-imagenes': 'imagen banner afiche flyer foto portada creatividad pieza grafica',
+  'creador-videos': 'video storyboard reel subtitulos escenas toma edicion animacion',
+  guionista: 'guion locucion podcast anuncio reel spot',
+  'analista-marketing': 'metricas ctr roas conversion embudo competencia rendimiento campana',
+  lanzamientos: 'lanzar lanzamiento preventa expectativa estreno salida producto',
+  growth: 'crecimiento growth referidos retencion activacion experimento fidelizacion',
+  naming: 'nombre naming eslogan lema bautizar claim',
+  'relaciones-publicas': 'prensa medios comunicado periodista vocero entrevista nota',
+  eventos: 'evento feria webinar inauguracion activacion taller invitacion stand',
+  ventas: 'ventas vender vendedor objeciones llamada prospecto comercial seguimiento cierre',
+  'google-ads': 'google adwords busqueda sem negativas puja performance',
+  'meta-ads': 'meta facebook instagram anuncio publico similares pauta',
+  'tiktok-ads': 'tiktok anuncio spark pauta nativo',
+  'linkedin-ads': 'linkedin b2b empresas cargo patrocinado leads',
+  remarketing: 'remarketing retargeting carrito abandonado visitantes recuperar',
+  promociones: 'promocion oferta descuento cupon sorteo concurso temporada navidad combo',
+  'copy-ventas': 'persuasivo venta titulares pagina carta aida cta',
+  storytelling: 'historia relato manifiesto storytelling narrativa emocional origen',
+  'fichas-producto': 'ficha producto catalogo tienda ecommerce marketplace amazon',
+  ebooks: 'ebook descargable plantilla recurso iman checklist whitepaper',
+  'seo-local': 'local mapas maps negocio resenas ciudad ficha cercano',
+  instagram: 'instagram historias carrusel feed biografia destacados',
+  tiktok: 'tiktok tendencia viral ganchos series reto',
+  youtube: 'youtube canal shorts capitulos suscriptores',
+  'linkedin-marca': 'linkedin personal perfil profesional opinion reputacion',
+  influencers: 'influencer creadores embajador colaboracion ugc briefing',
+  'whatsapp-marketing': 'whatsapp difusion mensaje chat bot respuestas rapidas',
+  'director-arte': 'arte concepto moodboard paleta visual linea coherencia',
+  carruseles: 'carrusel laminas slides deslizar secuencia',
+  infografias: 'infografia datos proceso comparativa esquema visual',
+  miniaturas: 'miniatura thumbnail portada cubierta',
+  packaging: 'empaque etiqueta packaging caja envase bolsa troquel',
+  'prompts-imagen': 'prompt midjourney dalle generador fotografia realista escena ia',
+  reels: 'reel reels shorts vertical celular plano corto',
+  'editor-video': 'edicion editar cortes montaje capcut premiere davinci transiciones',
+  podcast: 'podcast episodio escaleta entrevista invitado audio',
+  animador: 'animacion animar animado banner cinetico logo gif bucle',
+  'prompts-video': 'prompt sora veo runway generador camara toma ia',
+  competencia: 'competencia competidores comparar rivales precios benchmark',
+  'investigador-mercado': 'mercado tendencias segmentos sector demanda tamano investigacion',
+  'cliente-ideal': 'buyer persona cliente ideal encuesta entrevista recorrido perfil',
+  cro: 'conversion cro formulario friccion prueba optimizar abandono',
+  'medicion-web': 'ga4 analytics tag manager pixel utm eventos medicion etiquetas',
+  'presupuesto-marketing': 'presupuesto inversion reparto medios cpa roi escenario gasto',
 };
 const CATCH_ALL = 'claude';
 const HINT_W = 3;
@@ -160,13 +211,14 @@ export function askClaude(prompt, { spawnFn = spawn, env = process.env, timeoutM
 
 /**
  * Crea el despachador. `ask(prompt)` es inyectable para pruebas.
+ * `roster(modo, agentes)` deja solo a los que trabajan en ese modo de oficina (sistemas o marketing).
  * choose(task) -> { agent, created?: {name, description}, via: 'heuristica'|'claude'|'respaldo', reason }
  */
-export function createDispatcher({ listAgents, agentsDir, ask = (p) => askClaude(p), logger = { warn() {}, info() {} } }) {
+export function createDispatcher({ listAgents, agentsDir, roster = (_space, agents) => agents, ask = (p) => askClaude(p), logger = { warn() {}, info() {} } }) {
   async function choose(task) {
     const mode = task.mode === 'edit' ? 'edit' : 'read';
     const all = listAgents();
-    const agents = all.filter((a) => mode !== 'edit' || canEdit(a));
+    const agents = roster(task.space, all).filter((a) => mode !== 'edit' || canEdit(a)); // solo los del modo de oficina activo
     if (!agents.length) throw new Error('No hay agentes disponibles');
     const ranked = rank(task, agents);
     const [best, second] = ranked;
@@ -189,7 +241,7 @@ export function createDispatcher({ listAgents, agentsDir, ask = (p) => askClaude
   /** Vista previa mientras escribes: solo palabras clave (instantáneo y sin gastar). sure=false → al crear lo decidirá Claude. */
   function preview(task) {
     const mode = task.mode === 'edit' ? 'edit' : 'read';
-    const agents = listAgents().filter((a) => mode !== 'edit' || canEdit(a));
+    const agents = roster(task.space, listAgents()).filter((a) => mode !== 'edit' || canEdit(a));
     const [best, second] = rank(task, agents);
     if (!best) return { agent: null, sure: false };
     const sure = best.score >= SEEN.confident && best.score - (second?.score ?? 0) >= SEEN.margin;

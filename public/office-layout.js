@@ -1,4 +1,6 @@
 // Distribución de la oficina: lógica pura (sin canvas) para poder probarla en Node.
+import { MARKETING_DEPARTMENTS } from './spaces.js';
+
 export const CANVAS = { w: 1560, h: 700 }; // proporción ~2.2:1: casi llena un monitor 16:9 (menos el encabezado) sin franjas
 export const CHAR = { w: 32, h: 44 }; // sprite 16x22 a escala 2
 const MARGIN = 8;
@@ -33,7 +35,25 @@ const KEYWORDS = [ // en orden: gana la primera que coincida (las de español va
   [/doc|write|copy|report|propos|brand|trans|legal/, 'diplomacia'],
 ];
 
-export function deptOf(agent) {
+// Salas del modo marketing para agentes tuyos que no están en su lista (por nombre; si nada encaja, a Dirección).
+const MARKETING_KEYWORDS = [
+  [/video|guion|motion|anima|film/, 'mk-video'],
+  [/imagen|foto|diseñ|disen|design|illus|ilustra|art/, 'mk-imagen'],
+  [/redes|social|community|influencer/, 'mk-redes'],
+  [/publicid|anuncio|campa|(^|-)(ads|sem)(-|$)|mail|landing/, 'mk-publicidad'],
+  [/analis|analy|metric|dato|data|investig|research|report/, 'mk-analitica'],
+  [/seo|conten|blog|copy|redact|writ|traduc|trans/, 'mk-contenido'],
+];
+const MARKETING_BY_AGENT = new Map(MARKETING_DEPARTMENTS.flatMap((d) => d.agents.map((a) => [a, d.id])));
+
+/** Salas de un modo de la oficina (sistemas o marketing). */
+export const deptsOf = (space) => (space === 'marketing' ? MARKETING_DEPARTMENTS : DEPARTMENTS);
+
+/** Atuendo de un agente: el de su departamento de sistemas (es el mismo personaje en los dos modos) o, si solo es de marketing, el de su sala. */
+export const lookOf = (agent, dept) => (dept.look ? DEPT_BY_AGENT.get(agent) ?? dept.look : dept.id);
+
+export function deptOf(agent, space) {
+  if (space === 'marketing') return MARKETING_BY_AGENT.get(agent) ?? MARKETING_KEYWORDS.find(([re]) => re.test(agent))?.[1] ?? MARKETING_DEPARTMENTS[0].id;
   if (DEPT_BY_AGENT.has(agent)) return DEPT_BY_AGENT.get(agent);
   const hit = KEYWORDS.find(([re]) => re.test(agent));
   return hit ? hit[1] : 'hangar';
@@ -99,16 +119,17 @@ export function agentStates(tasks) {
  * agents: [{name}], tasks: [{id, agent, status}].
  * Devuelve { rooms, chars }: chars con posición absoluta (pies del personaje) y estado.
  */
-export function layoutOffice(agents, tasks) {
+export function layoutOffice(agents, tasks, space) {
   const states = agentStates(tasks);
-  const rooms = ROOM_ORDER.map((id, i) => ({ id, rect: roomRect(i), desks: [] }));
+  const depts = deptsOf(space);
+  const rooms = [...depts.map((d) => d.id), OPS_ROOM.id].map((id, i) => ({ id, rect: roomRect(i), desks: [] }));
   const chars = [];
   for (const room of rooms) {
     room.desks = DESK_SLOTS.map(([dx, dy]) => ({ x: room.rect.x + dx, y: room.rect.y + dy, w: DESK.w, h: DESK.h, occupied: false }));
   }
-  for (const dept of DEPARTMENTS) {
+  for (const dept of depts) {
     const room = rooms.find((r) => r.id === dept.id);
-    const members = agents.filter((a) => deptOf(a.name) === dept.id)
+    const members = agents.filter((a) => deptOf(a.name, space) === dept.id)
       .sort((a, b) => (states.get(b.name)?.p ?? 0) - (states.get(a.name)?.p ?? 0) || a.name.localeCompare(b.name));
     let deskIdx = 0;
     let lounge = 0;
@@ -124,7 +145,7 @@ export function layoutOffice(agents, tasks) {
         const p = loungeSlot(lounge++, loungeCount);
         x = room.rect.x + p.x; y = room.rect.y + p.y; seat = 'lounge';
       }
-      chars.push({ agent: a.name, dept: dept.id, x, y, seat, state: st ? STATE_OF[st.task.status] : 'idle', taskId: st?.task.id ?? null });
+      chars.push({ agent: a.name, dept: dept.id, look: lookOf(a.name, dept), x, y, seat, state: st ? STATE_OF[st.task.status] : 'idle', taskId: st?.task.id ?? null });
     }
   }
   return { rooms, chars };

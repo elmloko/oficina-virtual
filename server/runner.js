@@ -21,7 +21,10 @@ import { runToolLoop, toolsPrompt, localTools, infraTools } from './toolloop.js'
 
 const vaultNames = () => createVault().names(); // solo los nombres: los valores nunca entran en el prompt
 import * as gitworkDefault from './gitwork.js';
-import { promptSection, dirFor } from './attachments.js';
+import { promptSection, dirFor, saveFile } from './attachments.js';
+import { parseDeliveries, deliveryPrompt, deliveredSection, mentionedPaths, readForDelivery, changedSince, isDocument, isPrivate, showName, typeOf, sha, MAX_PER_RUN } from './deliverables.js';
+import { agentsIn } from '../public/spaces.js';
+import { join, resolve } from 'node:path';
 import { parseConsults, stripConsults, protocolPrompt, alreadyConsultedPrompt, consultBrief, answersPrompt } from './collab.js';
 
 const DONE_STATES = new Set(['review', 'done']);
@@ -33,7 +36,7 @@ const REVIEW_PATCH_LIMIT = 20_000; // diff que se entrega a quien revisa una mis
  * Cola con límite de concurrencia por motor, dependencias entre tareas, presupuesto y timeout.
  * emit(taskId, extra) avisa a la UI. spawnFn, fetchFn y registry son inyectables para pruebas.
  */
-export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot } = {}) {
+export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot, deliverablesDir = null } = {}) {
   const active = { claude: 0, ollama: 0 };
   let paused = false;
   // Límites editables desde la web (se leen en cada ciclo); los proveedores en internet comparten `max_api`.
@@ -55,6 +58,10 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   const extraPrompt = new Map(); // id -> contexto adicional calculado antes de ejecutar (p. ej. el diff a revisar)
   const replySnaps = new Map(); // id -> estado previo a una respuesta en vuelo, para poder deshacerla al cancelar
   const consults = new Map(); // id -> { pending:Set<childId>, answers:[] } mientras la misión espera a sus colegas
+  const written = new Map(); // id -> { cwd, paths:Set } archivos que el agente escribió en esta ejecución
+  const wrote = (id, path) => { const w = written.get(id); if (w && typeof path === 'string' && path) w.paths.add(resolve(w.cwd, path)); };
+  /** Agentes con los que cuenta una misión: los de su modo de oficina (sistemas o marketing). */
+  const rosterOf = (task) => agentsIn(task.space, registry.listAgents(), db.agentSpaces());
   const carry = new Map(); // id -> costo ya gastado en fases anteriores de la misma ejecución (antes de consultar)
 
   const vault = createVault();
@@ -157,8 +164,9 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       if (canConsult(task) && (await beginConsults(task, out))) return; // espera a sus colegas; sigue «en misión» sin ocupar cupo
       out.result = stripConsults(out.result);
       if (task.kind === 'objective') createPlan(task, out.result);
-      await finalizeWorktree(id);
+      const changed = await finalizeWorktree(id);
       reportWorkdir(id);
+      out.result = await collectFiles(id, out.result, changed);
       const base = (replySnaps.get(id)?.cost_usd ?? 0) + (carry.get(id) ?? 0); // una respuesta suma al costo de lo ya gastado en la misión
       replySnaps.delete(id); carry.delete(id);
       patch(id, { status: task.consult_of ? 'done' : 'review', result: out.result, cost_usd: base + (out.cost ?? 0), reply_text: null, finished_at: new Date().toISOString() });
@@ -176,7 +184,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       dropEmptyWorkdir(id); // retira la carpeta de Documentos si quedó vacía
       patch(id, { status: 'failed', error: msg, reply_text: null, finished_at: new Date().toISOString() });
       logger.error(`#${id} falló: ${msg.slice(0, 200)}`);
-    } finally { clearTimeout(timer); extraPrompt.delete(id); }
+    } finally { clearTimeout(timer); extraPrompt.delete(id); written.delete(id); }
   }
 
   // ---------- colaboración: un agente le pide ayuda a otro ----------
@@ -187,7 +195,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   /** Si el agente pidió ayuda: crea una misión de solo lectura por colega y deja la misión original en espera. Devuelve true si quedó esperando. */
   async function beginConsults(task, out) {
     if (hasConsulted(task.id)) return false; // una sola ronda
-    const { asks, unknown } = parseConsults(out.result, new Set(registry.listAgents().map((a) => a.name)), task.agent);
+    const { asks, unknown } = parseConsults(out.result, new Set(rosterOf(task).map((a) => a.name)), task.agent);
     if (unknown.length) log(task.id, 'info', `Pidió ayuda a agentes que no existen (se ignoran): ${unknown.join(', ')}`);
     if (!asks.length) return false;
     const id = task.id;
@@ -309,7 +317,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return info.path;
   }
 
-  /** Al terminar bien: guarda lo editado en un commit; si no se tocó nada, retira la copia. */
+  /** Al terminar bien: guarda lo editado en un commit; si no se tocó nada, retira la copia. Devuelve { root, files } con lo que cambió. */
   async function finalizeWorktree(id) {
     const t = db.getTask(id);
     if (!t?.worktree || t.change_state !== 'pending') return;
@@ -323,6 +331,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       } else {
         const add = c.files.reduce((n, f) => n + f.additions, 0); const del = c.files.reduce((n, f) => n + f.deletions, 0);
         log(id, 'info', `Cambios guardados en la rama ${t.branch}: ${c.files.length} archivo(s), +${add} −${del}. Revísalos y aplícalos desde el panel.`);
+        return { root: t.worktree, files: c.files };
       }
     } catch (e) { log(id, 'error', `No se pudieron guardar los cambios: ${e.message}`); }
   }
@@ -352,6 +361,53 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       return;
     }
     log(id, 'info', `📂 ${total} archivo(s) guardados en ${t.workdir}:\n${files.map((f) => `- ${f}`).join('\n')}${total > files.length ? `\n… y ${total - files.length} más` : ''}`);
+  }
+
+  // ---------- archivos entregados: copia para el chat y la biblioteca ----------
+  async function saveDeliverable(id, name, buf, turn) {
+    const prev = db.lastDeliverable(id, name);
+    const hash = sha(buf);
+    if (prev?.sha === hash) return null; // no cambió desde la última entrega
+    const row = db.addDeliverable({ task_id: id, name, mime: typeOf(name).mime, size: buf.length, sha: hash, turn, version: (prev?.version ?? 0) + 1 });
+    try { await saveFile(deliverablesDir, row, buf); } catch (e) { db.deleteDeliverable(row.id); throw e; }
+    return row;
+  }
+
+  /**
+   * Guarda lo que entregó el agente: los archivos escritos en su respuesta, los de su carpeta de Documentos, los que creó
+   * en el proyecto y los que escribió o menciona con ruta. Devuelve la respuesta sin el contenido de los archivos.
+   * Nunca hace fallar la misión: si algo no se puede guardar, queda en el registro.
+   */
+  async function collectFiles(id, result, changed) {
+    const task = db.getTask(id);
+    if (!deliverablesDir || !task || task.kind === 'objective') return result;
+    let text = result;
+    try {
+      const { files, text: clean } = parseDeliveries(result);
+      const turn = db.events(id).filter((e) => e.kind === 'answer').length; // esta respuesta es la siguiente a las ya guardadas
+      const w = written.get(id);
+      const found = new Map(); // ruta → nombre para mostrar
+      const add = (path, name) => { if (!isPrivate(name) && !found.has(path)) found.set(path, name); };
+      if (task.workdir && existsSync(task.workdir)) for (const f of listFiles(task.workdir, { max: 200 }).files) add(join(task.workdir, f), f);
+      for (const f of changed?.files ?? []) if (f.status === 'A' || (f.status === 'M' && isDocument(f.path))) add(join(changed.root, f.path), f.path);
+      if (w && !changed && !task.workdir) {
+        for (const p of w.paths) if (!isPrivate(p)) add(p, showName(p, w.cwd));
+        const since = new Date(task.started_at).getTime() - 1000;
+        if (['edit', 'full'].includes(task.mode)) for (const p of mentionedPaths(clean, w.cwd)) if (isDocument(p) && !isPrivate(p) && changedSince(p, since)) add(p, showName(p, w.cwd));
+      }
+      const saved = []; const skipped = [];
+      for (const f of files) { const row = await saveDeliverable(id, f.name, Buffer.from(f.content, 'utf8'), turn); if (row) saved.push(row); }
+      text = clean; // solo cuando su contenido ya está a salvo
+      for (const [path, name] of found) {
+        if (saved.length >= MAX_PER_RUN) { skipped.push(`más de ${MAX_PER_RUN} archivos: el resto queda en su carpeta`); break; }
+        const { buf, skip } = readForDelivery(path);
+        if (skip) skipped.push(`${name}: ${skip}`);
+        if (buf) { const row = await saveDeliverable(id, name, buf, turn); if (row) saved.push(row); }
+      }
+      if (saved.length) { log(id, 'info', `📎 ${saved.length} archivo(s) en el chat y en «Archivos»: ${saved.map((f) => f.name).join(', ')}`); emit(id, { files: saved.length }); }
+      if (skipped.length) log(id, 'info', `📎 Sin copiar a «Archivos»: ${skipped.join(' · ')}`);
+    } catch (e) { log(id, 'error', `No se pudieron guardar los archivos entregados: ${e.message}`); }
+    return text;
   }
 
   /** Si la misión no llegó a guardar nada (falló o la cancelaron), la carpeta vacía se retira. */
@@ -418,7 +474,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
 
   function createPlan(task, text) {
     const orch = parseOrchTag(task.orch);
-    const allowed = orch.mode === 'custom' ? superRoster() : registry.listAgents();
+    const allowed = orch.mode === 'custom' ? superRoster() : rosterOf(task);
     let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
     if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
     const ids = [];
@@ -489,9 +545,9 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (task.kind === 'objective') {
       const objective = [task.title, task.description].filter(Boolean).join('\n');
       const orch = parseOrchTag(task.orch);
-      if (orch.mode === 'synced') return buildSyncedPrompt(objective, registry.listAgents(), registry.listProjects(), orch.leader);
+      if (orch.mode === 'synced') return buildSyncedPrompt(objective, rosterOf(task), registry.listProjects(), orch.leader);
       if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(), registry.listProjects());
-      return buildPlanPrompt(objective, registry.listAgents(), registry.listProjects());
+      return buildPlanPrompt(objective, rosterOf(task), registry.listProjects());
     }
     // El título es solo una etiqueta para identificar la misión; las instrucciones son la descripción.
     // (Sin descripción, el título es lo único que hay y se toma como la instrucción.)
@@ -521,11 +577,16 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (task.mode === 'full') parts.push(fullPrompt(task));
     const howTo = task.kind !== 'objective' ? modePrompt(task.recipe || task.mode) : null; // qué entregar según el modo (cualquier motor)
     if (howTo) parts.push(howTo);
-    if (canConsult(task)) parts.push(hasConsulted(task.id) ? alreadyConsultedPrompt : protocolPrompt(registry.listAgents().map((a) => a.name), task.agent));
+    if (canConsult(task)) parts.push(hasConsulted(task.id) ? alreadyConsultedPrompt : protocolPrompt(rosterOf(task).map((a) => a.name), task.agent));
     if (extraPrompt.get(task.id)) parts.push(extraPrompt.get(task.id));
+    if (deliverablesDir && task.kind !== 'objective') {
+      for (const depId of [...new Set([...task.depends_on, ...(task.review_of ? [task.review_of] : [])])]) parts.push(await deliveredSection(deliverablesDir, db.deliverables(depId), `Archivos que entregó la misión #${depId}`));
+      parts.push(await deliveredSection(deliverablesDir, db.deliverables(task.id), 'Archivos que ya entregaste (si te piden cambios, entrega el archivo completo con el mismo nombre)'));
+      if (!task.consult_of && !task.review_of) parts.push(deliveryPrompt(task.mode === 'edit' || task.mode === 'full'));
+    }
     const files = await promptSection(attachmentsDir, db.attachments(task.id), task.engine);
     if (files) parts.push(files);
-    return parts.join('\n\n');
+    return parts.filter(Boolean).join('\n\n');
   }
 
   /** Carpeta donde trabaja la misión (igual para todos los motores): proyecto, copia aislada si edita un repo git, carpeta de Documentos o, con control total sin proyecto, tu carpeta de usuario. */
@@ -538,6 +599,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     const orig = task.review_of ? db.getTask(task.review_of) : null;
     if (orig?.worktree && orig.change_state === 'pending' && existsSync(orig.worktree)) cwd = orig.worktree; // el revisor lee el código ya modificado
     if (db.getTask(task.id).status !== 'running') throw new Error('Cancelada'); // cancelada mientras se preparaba la copia
+    written.set(task.id, { cwd, paths: new Set() });
     return { repo, cwd };
   }
 
@@ -564,6 +626,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (live) Object.assign(env, { OFICINA_URL: officeUrl(), OFICINA_TASK: String(task.id), OFICINA_TOKEN: issueInfraToken(task) });
     if (task.kind !== 'objective') args.push('--agent', task.agent);
     if (task.kind !== 'objective' && db.attachments(task.id).length) args.push('--add-dir', dirFor(attachmentsDir, task.id)); // para que pueda leer los adjuntos
+    if (deliverablesDir && task.kind !== 'objective') for (const d of [task.id, ...task.depends_on, ...(task.review_of ? [task.review_of] : [])]) if (db.deliverables(d).length) args.push('--add-dir', dirFor(deliverablesDir, d)); // y los archivos ya entregados
     const model = task.model || db.engineModels().claude; // la elección de la misión manda; si no, la del motor; si no, el de tu sesión
     if (model) args.push('--model', model);
     const { task_budget_usd: cap } = db.settings();
@@ -585,7 +648,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
         } else if (msg.type === 'assistant') {
           for (const b of msg.message?.content ?? []) {
             if (b.type === 'text' && b.text) log(task.id, 'text', b.text);
-            else if (b.type === 'tool_use') log(task.id, 'tool', `${b.name} ${JSON.stringify(b.input).slice(0, 300)}`);
+            else if (b.type === 'tool_use') { log(task.id, 'tool', `${b.name} ${JSON.stringify(b.input).slice(0, 300)}`); if (b.name === 'Write') wrote(task.id, b.input?.file_path); }
           }
         } else if (msg.type === 'result') final = msg;
       };
@@ -721,7 +784,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     log(task.id, 'info', `Este motor trabaja con las herramientas de la oficina (${live ? 'comandos en el servidor, lo fuerte te lo pregunta' : task.mode === 'full' ? 'archivos y comandos en este equipo' : 'leer y editar archivos del proyecto'}).`);
     try {
       const result = await runToolLoop({
-        system: sys, prompt: `${await buildPrompt(task)}\n\n${toolsPrompt(live ? 'infra' : task.mode, root)}`, send, exec,
+        system: sys, prompt: `${await buildPrompt(task)}\n\n${toolsPrompt(live ? 'infra' : task.mode, root)}`, send,
+        exec: async (a) => { const r = await exec(a); if (a.herramienta === 'escribir') wrote(task.id, a.ruta); return r; }, // si falla lanza: solo cuenta lo escrito de verdad
         log: (kind, text) => log(task.id, kind, text), isCancelled: () => db.getTask(task.id).status !== 'running',
       });
       return { result, cost: 0 };

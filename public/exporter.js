@@ -5,6 +5,7 @@ const STATUS = { backlog: 'pendiente', queued: 'en cola', running: 'en misión',
 /** Nombre de cada modo (el catálogo completo, con sus instrucciones, vive en server/modes.js). */
 export const MODE_ES = { read: 'analizar y proponer un plan', explain: 'investigar y explicar', review: 'revisar y dar feedback', write: 'redactar un texto', ideas: 'lluvia de ideas', summary: 'resumir', translate: 'traducir', edit: 'editar archivos', infra: 'operar un servidor', full: 'control total en este equipo',
   debug_plan: 'diagnosticar un error', sql: 'base de datos y SQL', diplomado: 'ejercicio de Python / IA', excel_help: 'fórmulas y macros de Excel', compare: 'comparar y recomendar', docs: 'documentar',
+  mk_campaign: 'campaña completa', mk_ads: 'anuncios', mk_social: 'publicaciones de redes', mk_content: 'contenido con SEO', mk_email: 'correo o boletín', mk_image: 'imagen o pieza gráfica', mk_video: 'guion y storyboard de video', mk_report: 'análisis de marketing',
   fix: 'arreglar un error', laravel: 'nueva función Laravel / Livewire', ui: 'mejorar la interfaz', tests: 'escribir tests',
   srv_status: 'servidor: estado', srv_pull: 'servidor: traer cambios de git', srv_web: 'servidor: dominios y HTTPS', srv_fix: 'servidor: app caída',
   pc_setup: 'instalar programas', local_ai: 'modelos de IA locales', excel_files: 'procesar Excel' };

@@ -1,6 +1,6 @@
 // Renderizado pixel-art 2D de la oficina (Canvas): salas con ventanales al espacio, escritorios con
 // hologramas, props temáticos y personajes animados (caminan, teclean, saludan, parpadean, se averían).
-import { CANVAS, CHAR, DEPARTMENTS, OPS_ROOM, DESK, GAP, layoutOffice, stepToward, wanderTarget } from './office-layout.js';
+import { CANVAS, CHAR, deptsOf, OPS_ROOM, DESK, GAP, layoutOffice, stepToward, wanderTarget } from './office-layout.js';
 import { getSprite } from './sprites.js';
 import { drawHq, hqTitle } from './ops-room.js';
 import { SCENES, EMBLEMS } from './scenes.js';
@@ -24,8 +24,21 @@ function buildRoomLayer(dept, w, h, ops = false, skin = DEFAULT_SKIN) {
   c.width = w; c.height = h;
   const ctx = c.getContext('2d');
   const seed = hash(dept.id);
-  // suelo de placas metálicas con juntas y desgaste
-  for (let ty = 0; ty < h; ty += 24) for (let tx = 0; tx < w; tx += 24) {
+  if (skin.scene === 'orbital') {
+    px(ctx, 0, 0, w, h, skin.floor.joint);
+    for (let y = 62; y < h; y += 28) {
+      for (let x = 0; x < w; x += 70) {
+        px(ctx, x + 1, y, 68, 27, skin.floor.a);
+        px(ctx, x + 2, y + 2, 66, 24, skin.floor.b);
+        px(ctx, x + 5, y + 3, 60, 1, '#ffffff12');
+        for (let i = 0; i < 4; i++) px(ctx, x + 6 + i * 4, y + 20, 2, 4, skin.floor.joint);
+      }
+      for (const x of [7, w - 10]) {
+        px(ctx, x - 2, y, 7, 27, skin.floor.joint);
+        px(ctx, x, y + 3, 3, 20, dept.color);
+      }
+    }
+  } else for (let ty = 0; ty < h; ty += 24) for (let tx = 0; tx < w; tx += 24) {
     px(ctx, tx, ty, 24, 24, (tx / 24 + ty / 24) % 2 ? skin.floor.a : skin.floor.b);
     px(ctx, tx, ty, 24, 1, skin.floor.joint); px(ctx, tx, ty, 1, 24, skin.floor.joint);
     px(ctx, tx + 1, ty + 1, 22, 1, '#ffffff08');
@@ -74,7 +87,12 @@ function drawWindow(ctx, room, dept, t, skin) {
   ctx.save();
   ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
   (SCENES[skin.scene] ?? SCENES.space)(ctx, x, y, w, h, t, hash(dept.id), dept);
-  for (let bx = 72; bx < w; bx += 72) px(ctx, x + bx, y, 3, h, skin.frame); // montantes
+  if (skin.scene === 'orbital') {
+    for (let row = 0; row < h; row++) {
+      const inset = Math.floor(w * 0.18 - row * 0.45);
+      for (const dx of [inset, w - inset - 5]) px(ctx, x + dx, y + row, 5, 1, skin.frame);
+    }
+  } else for (let bx = 72; bx < w; bx += 72) px(ctx, x + bx, y, 3, h, skin.frame);
   ctx.restore();
   ctx.strokeStyle = dept.color + '66'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   const seed = hash(dept.id);
@@ -282,11 +300,12 @@ const clip = (ctx, s, maxW) => { let r = s; while (r.length > 1 && ctx.measureTe
 function drawOpsBack(ctx, room, model, t, skin, open) {
   const { x, y, w } = room.rect;
   const { stats, tasks = [], agents = [] } = model;
+  const heading = skin.opsPanel ?? 'ESTADO DE LA FLOTA';
   if (!model.hq) drawGalaxy(ctx, x + w / 2, y + 112, t, skin); // con líder o super agentes, arriba va su oficina
   if (!open) {
     const tab = { x: x + 70, y: y + 279, w: w - 140, h: 17 };
     px(ctx, tab.x, tab.y, tab.w, tab.h, '#050d16'); ctx.strokeStyle = skin.holo + 'aa'; ctx.lineWidth = 1; ctx.strokeRect(tab.x + 0.5, tab.y + 0.5, tab.w - 1, tab.h - 1);
-    ctx.font = `bold 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = skin.holo; ctx.fillText('▲ ESTADO DE LA FLOTA', x + w / 2, tab.y + 13);
+    ctx.font = `bold 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = skin.holo; ctx.fillText(`▲ ${heading}`, x + w / 2, tab.y + 13);
     ctx.textAlign = 'left';
     return { ...tab, toggle: true };
   }
@@ -301,7 +320,7 @@ function drawOpsBack(ctx, room, model, t, skin, open) {
   const px0 = x + 8; const py0 = y + 164; const pw = w - 16; const ph = 130;
   px(ctx, px0, py0, pw, ph, '#050d16'); ctx.strokeStyle = skin.holo + 'aa'; ctx.lineWidth = 1; ctx.strokeRect(px0 + 0.5, py0 + 0.5, pw - 1, ph - 1);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = skin.holo; ctx.fillText('▼ ESTADO DE LA FLOTA', px0 + 10, py0 + 18);
+  ctx.font = `bold 13px ${FONT}`; ctx.fillStyle = skin.holo; ctx.fillText(`▼ ${heading}`, px0 + 10, py0 + 18);
   const paused = !!stats?.paused;
   const live = paused ? 'EN PAUSA' : stats ? 'EN LÍNEA' : 'SIN DATOS';
   ctx.textAlign = 'right'; ctx.fillStyle = paused ? '#ffd84a' : stats ? '#4ade80' : '#9aa6cc'; ctx.fillText(live, px0 + pw - 10, py0 + 18);
@@ -336,15 +355,15 @@ function poseOf(a, t) {
   const tick = (rate) => Math.floor(t * rate + ph);
   if (a.walking) {
     p.leg = 1 + (tick(8) % 2); p.bob = tick(8) % 2;
-    if (a.dept === 'flota') p.dome = [-1, 0, 1, 0][tick(4) % 4];
+    if (a.look === 'flota') p.dome = [-1, 0, 1, 0][tick(4) % 4];
     return p;
   }
   switch (a.state) {
-    case 'working': p.arm = tick(7) % 2 ? 'typeA' : 'typeB'; p.bob = tick(2.2) % 5 === 0 ? 1 : 0; if (a.dept === 'flota') p.dome = [-1, 0, 1, 0][tick(3) % 4]; break;
-    case 'queued': p.arm = tick(0.7) % 3 === 0 ? 'check' : 'down'; p.bob = tick(1.2) % 2; if (a.dept === 'flota') p.dome = [-1, 0, 1, 0][tick(1.5) % 4]; break;
-    case 'review': p.arm = tick(4) % 2 ? 'waveA' : 'waveB'; p.saber = a.dept === 'taller'; break;
+    case 'working': p.arm = tick(7) % 2 ? 'typeA' : 'typeB'; p.bob = tick(2.2) % 5 === 0 ? 1 : 0; if (a.look === 'flota') p.dome = [-1, 0, 1, 0][tick(3) % 4]; break;
+    case 'queued': p.arm = tick(0.7) % 3 === 0 ? 'check' : 'down'; p.bob = tick(1.2) % 2; if (a.look === 'flota') p.dome = [-1, 0, 1, 0][tick(1.5) % 4]; break;
+    case 'review': p.arm = tick(4) % 2 ? 'waveA' : 'waveB'; p.saber = a.look === 'taller'; break;
     case 'failed': p.slump = true; break;
-    default: p.bob = tick(1.2) % 2; if (a.dept === 'flota') p.dome = [-1, 0, 1, 0][tick(0.8) % 4];
+    default: p.bob = tick(1.2) % 2; if (a.look === 'flota') p.dome = [-1, 0, 1, 0][tick(0.8) % 4];
   }
   p.blink = mod(t + ph * 0.7, 3.6) < 0.14;
   return p;
@@ -356,9 +375,8 @@ function drawActor(ctx, a, t, skin) {
     ctx.fillStyle = '#00000066'; ctx.beginPath(); ctx.ellipse(a.x, a.y - 1, 12, 3, 0, 0, Math.PI * 2); ctx.fill();
   }
   const hop = a.walking && pose.leg === 1 ? -1 : 0;
-  const sprite = getSprite(a.dept, a.agent, pose, skin);
+  const sprite = getSprite(a.look, a.agent, pose, skin);
   ctx.drawImage(sprite, Math.round(a.x - CHAR.w / 2), Math.round(a.y - CHAR.h + hop), CHAR.w, CHAR.h);
-  if (a.state === 'working' && a.seated && a.dept === 'taller') { /* el sable solo aparece al revisar */ }
 }
 
 function drawEffects(ctx, a, t) {
@@ -387,7 +405,7 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
   canvas.width = CANVAS.w; canvas.height = CANVAS.h;
   ctx.imageSmoothingEnabled = false;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let model = { agents: [], tasks: [], stats: null };
+  let model = { agents: [], tasks: [], stats: null, space: undefined };
   let comms = null;
   let layout = layoutOffice([], []);
   const actors = new Map();
@@ -413,7 +431,7 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
       let a = actors.get(ch.agent);
       if (!a) { a = { agent: ch.agent, x: ch.x, y: ch.y, phase: (hash(ch.agent) % 100) / 10, pause: 1 + Math.random() * 5, walking: false, seated: false }; actors.set(ch.agent, a); }
       const moved = a.home && (a.home.x !== ch.x || a.home.y !== ch.y);
-      Object.assign(a, { dept: ch.dept, state: ch.state, seat: ch.seat, taskId: ch.taskId, home: { x: ch.x, y: ch.y } });
+      Object.assign(a, { dept: ch.dept, look: ch.look, state: ch.state, seat: ch.seat, taskId: ch.taskId, home: { x: ch.x, y: ch.y } });
       if (moved || !a.goal) a.goal = { x: ch.x, y: ch.y };
       if (reduced) { a.x = ch.x; a.y = ch.y; }
     }
@@ -447,8 +465,9 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
     ctx.fillStyle = skin.void; ctx.fillRect(0, 0, CANVAS.w, CANVAS.h);
     const drawables = [];
     spots = [];
+    const depts = deptsOf(model.space);
     for (const room of layout.rooms) {
-      const base = DEPARTMENTS.find((d) => d.id === room.id);
+      const base = depts.find((d) => d.id === room.id);
       const dept = base && deptView(base, skin);
       ctx.drawImage(layerFor(room, base), room.rect.x, room.rect.y);
       if (!dept && model.hq) {
@@ -456,13 +475,13 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
         drawWindow(ctx, room, ops, t, skin);
         spots = drawHq(ctx, room.rect, model.hq, model.tasks, t, skin, fleetOpen);
         spots.push(drawOpsBack(ctx, room, model, t, skin, fleetOpen)); // el «Estado de la flota» está en todos los modos
-        drawRoomTitle(ctx, room, hqTitle(model.hq), skin.ui.gold, textScale, skin);
+        drawRoomTitle(ctx, room, hqTitle(model.hq, skin), skin.ui.gold, textScale, skin);
         continue;
       }
-      if (!dept) { drawWindow(ctx, room, { ...OPS_ROOM, color: skin.holo }, t, skin); spots.push(drawOpsBack(ctx, room, model, t, skin, fleetOpen)); drawRoomTitle(ctx, room, OPS_ROOM.label, skin.holo, textScale, skin); continue; }
+      if (!dept) { drawWindow(ctx, room, { ...OPS_ROOM, color: skin.holo }, t, skin); spots.push(drawOpsBack(ctx, room, model, t, skin, fleetOpen)); drawRoomTitle(ctx, room, skin.opsLabel ?? OPS_ROOM.label, skin.holo, textScale, skin); continue; }
       drawWindow(ctx, room, dept, t, skin);
       drawRoomTitle(ctx, room, dept.label, dept.color, textScale, skin);
-      drawProp(ctx, room.id, room, t, skin);
+      drawProp(ctx, dept.look ?? room.id, room, t, skin);
       // estado de cada escritorio según quién lo ocupa
       const sitting = [...actors.values()].filter((a) => a.dept === room.id && a.seat === 'desk');
       room.desks.forEach((d, i) => {
@@ -522,9 +541,10 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
   return {
     setSkin(next) { skin = next; layers.clear(); if (reduced) draw(); },
     update(next) {
+      if ('space' in next && next.space !== model.space) { actors.clear(); layers.clear(); hover = null; } // otra oficina: cada quien aparece ya en su sala
       model = { ...model, ...next };
       const own = new Set(model.hq?.mode === 'custom' ? model.hq.supers.map((s) => s.name) : []); // trabajan en su taller, no en los departamentos
-      layout = layoutOffice(model.agents.filter((a) => !own.has(a.name)), model.tasks); sync(); if (reduced) draw(); },
+      layout = layoutOffice(model.agents.filter((a) => !own.has(a.name)), model.tasks, model.space); sync(); if (reduced) draw(); },
     setComms(next) { comms = next; if (reduced) draw(); },
     start() { cancelAnimationFrame(raf); last = 0; raf = requestAnimationFrame(draw); if (reduced) draw(); },
     stop() { cancelAnimationFrame(raf); },

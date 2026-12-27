@@ -17,11 +17,13 @@ const skinStore = {
 let skinChoice = new URLSearchParams(location.search).get('skin') || skinStore.get() || 'clasico';
 if (skinChoice !== AUTO.id && !skinById(skinChoice)) skinChoice = 'clasico';
 
+/** Colores del skin activo. */
+export function paintUi(ui) { for (const [k, v] of Object.entries(UI_VARS)) document.documentElement.style.setProperty(v, ui[k]); }
+
 export function setupSkins(onChange) {
   function applySkin(announce = false) {
     const sk = resolveSkin(skinChoice);
     const root = document.documentElement;
-    for (const [k, v] of Object.entries(UI_VARS)) root.style.setProperty(v, sk.ui[k]);
     root.dataset.skin = sk.id;
     $('#skin-fab-label').textContent = skinChoice === AUTO.id ? 'Auto · ' + sk.name : sk.name;
     for (const card of panel.children) {
@@ -29,7 +31,7 @@ export function setupSkins(onChange) {
       card.setAttribute('aria-checked', String(active));
       card.tabIndex = active ? 0 : -1;
     }
-    onChange(sk, skinChoice, announce);
+    onChange(sk, skinChoice, announce); // quien escucha pinta la interfaz (paintUi): depende también del modo de la oficina
   }
   const panel = $('#skin-panel'); const fab = $('#skin-fab');
   const entries = [...SKIN_LIST, AUTO];
