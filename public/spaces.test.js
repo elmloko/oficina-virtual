@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filesByAnswer, filterFiles, kindOf, latestFiles, parseCsv } from './files-ui.js';
 import { deptOf, deptsOf, layoutOffice } from './office-layout.js';
-import { SKIN_LIST, stageFor } from './skins.js';
+import { SKIN_LIST, stageFor, uniformLabel } from './skins.js';
 import { EMBLEMS, SCENES } from './scenes.js';
 import { MARKETING_ONLY } from './spaces.js';
 
@@ -22,6 +22,23 @@ test('escenario de marketing: puente orbital propio con colores y uniformes del 
     assert.ok(contrast(m.ui.text, m.ui.bg) >= 7 && contrast(m.ui.text, m.ui.panel2) >= 7);
     assert.ok(contrast(m.ui.muted, m.ui.panel) >= 4.5 && contrast(m.ui.gold, m.ui.panel) >= 4.5);
     assert.ok(contrast('#10131f', m.ui.gold) >= 4.5 && contrast('#10131f', s.ui.gold) >= 4.5, 'conmutador de modos');
+  }
+});
+
+test('Marketing mantiene el orden de Sistemas y uniforma también a los agentes compartidos', () => {
+  const teams = deptsOf('marketing');
+  assert.deepEqual(teams.map(d => d.look), deptsOf('sistemas').map(d => d.id));
+  const agents = teams.flatMap(d => d.agents.map(name => ({ name })));
+  const { chars, rooms } = layoutOffice(agents, [], 'marketing');
+  for (const team of teams) {
+    const members = chars.filter(c => c.dept === team.id);
+    assert.equal(members.length, team.agents.length);
+    assert.ok(members.every(c => c.look === team.look));
+    const { x, w } = rooms.find(r => r.id === team.id).rect;
+    for (const y of new Set(members.map(c => c.y))) {
+      const xs = members.filter(c => c.y === y).map(c => c.x);
+      assert.equal((Math.min(...xs) + Math.max(...xs)) / 2, x + w / 2);
+    }
   }
 });
 
@@ -48,4 +65,18 @@ test('archivos: tipo, última versión, filtros y reparto por respuesta', () => 
 test('parseCsv: comillas, separador y saltos dentro de una celda', () => {
   assert.deepEqual(parseCsv('a;b\r\n"x;1";"di ""hola""\nya"\n'), [['a', 'b'], ['x;1', 'di "hola"\nya']]);
   assert.deepEqual(parseCsv('a,b\n1,2'), [['a', 'b'], ['1', '2']]);
+});
+
+test('cada uniforme indica su trabajo en ambos modos', () => {
+  for (const mode of ['sistemas', 'marketing']) {
+    for (const skin of SKIN_LIST) for (const dept of deptsOf(mode)) {
+      const label = uniformLabel(skin, dept);
+      assert.match(label, /^.+ - .+$/);
+      assert.doesNotMatch(label, /undefined/);
+    }
+  }
+  const qa = deptsOf('sistemas').find(d => d.id === 'inteligencia');
+  const video = deptsOf('marketing').find(d => d.id === 'mk-video');
+  assert.equal(uniformLabel(SKIN_LIST[0], qa, 'tester'), 'Stormtrooper - QA');
+  assert.equal(uniformLabel(SKIN_LIST[0], video, 'creador-videos'), 'Stormtrooper - Video');
 });

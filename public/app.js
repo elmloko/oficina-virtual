@@ -4,8 +4,8 @@ import { agentPortrait, initAgentPortraits } from './portraits.js';
 import { createOffice } from './office.js';
 import { getLeaderSprite } from './leader-sprites.js';
 import { createSupersUi } from './supers-ui.js';
-import { deptView, stageFor } from './skins.js';
-import { deptsOf } from './office-layout.js';
+import { deptView, stageFor, uniformLabel } from './skins.js';
+import { deptOf, deptsOf } from './office-layout.js';
 import { DEFAULT_SPACE, SPACES, spaceOfTask } from './spaces.js';
 import { createFilesUi, filesByAnswer } from './files-ui.js';
 import { attentionItems, transition, KIND_LABEL } from './attention.js';
@@ -1064,18 +1064,19 @@ async function renderAgent() {
 
   // cada sección se reconstruye solo si cambió, para no perder lo que el usuario está escribiendo
   const sigs = {
-    head: JSON.stringify([name, appliedSkin?.id, current?.id, current?.status, current?.updated_at, agentStats(name)]),
+    head: JSON.stringify([name, state.space, appliedSkin?.id, current?.id, current?.status, current?.updated_at, agentStats(name)]),
     last: JSON.stringify(last ? [last.id, last.status, last.updated_at, last.change_state] : null),
     hist: JSON.stringify(mine.slice(0, HISTORY_MAX + 2).map((t) => [t.id, t.status, t.updated_at])),
   };
 
   if (sigs.head !== agentUi.sig.head) {
     const info = state.allAgents.find((a) => a.name === name);
-    const dept = deptsOf(state.space).find((d) => d.agents.includes(name));
+    const room = deptOf(name, state.space);
+    const dept = deptsOf(state.space).find((d) => d.id === room);
     $('#a-portrait').replaceChildren(agentPortrait(name));
     $('#a-title').textContent = name;
     $('#a-stats').textContent = agentStats(name);
-    $('#a-meta').textContent = [dept && deptView(dept, appliedSkin).label, info?.description].filter(Boolean).join(' · ');
+    $('#a-meta').textContent = [dept && uniformLabel(appliedSkin, dept, name), dept && deptView(dept, appliedSkin).label, info?.description].filter(Boolean).join(' · ');
     const now = $('#a-now');
     if (current) {
       const since = current.started_at ? ` · desde las ${parseTs(current.started_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}` : '';

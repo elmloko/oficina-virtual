@@ -10,15 +10,15 @@ const ROOM_H = (CANVAS.h - MARGIN * 3) / 2; // 298
 export const ROOM = { w: ROOM_W, h: ROOM_H };
 
 export const DEPARTMENTS = [
-  { id: 'mando', label: 'Puente de Mando', color: '#ffd84a', agents: ['architect', 'spec-writer', 'api-designer', 'reviewer', 'claude', 'arquitecto', 'revisor'] },
-  { id: 'hangar', label: 'Hangar de Pilotos', color: '#ff9a3c', agents: ['backend', 'frontend', 'fullstack', 'dba', 'integrator', 'mobile', 'refactor', 'migrator', 'debugger', 'performance', 'figma-to-code', 'laravel', 'base-datos', 'depurador', 'rendimiento'] },
-  { id: 'inteligencia', label: 'Guarnición de Seguridad', color: '#ff5a5a', agents: ['tester', 'e2e', 'security', 'a11y', 'responsive', 'deps-auditor', 'netsec', 'seguridad'] },
-  { id: 'flota', label: 'Bahía de Droides', color: '#4aa3ff', agents: ['devops', 'cicd', 'sre', 'cloud', 'iac', 'k8s', 'backup-dr', 'cost-optimizer', 'windows-admin'] },
-  { id: 'diplomacia', label: 'Embajada y Negocio', color: '#d9c7a0', agents: ['proposal', 'reporter', 'copywriter', 'analyst', 'brand', 'legal-docs', 'presentation', 'landing', 'docs', 'pr-writer', 'translator', 'documentador'] },
-  { id: 'taller', label: 'Templo de Diseño', color: '#b18cff', agents: ['designer', 'ui-designer', 'design-system', 'illustrator', 'motion', 'dataviz', 'ux-researcher'] },
-  { id: 'reconocimiento', label: 'Exploradores', color: '#4ade80', agents: ['researcher', 'scraper', 'summarizer', 'datos-ia'] },
+  { id: 'mando', label: 'Alto Mando de Sistemas', color: '#ffd84a', agents: ['architect', 'spec-writer', 'api-designer', 'reviewer', 'claude', 'arquitecto', 'revisor'] },
+  { id: 'hangar', label: 'Hangar de Desarrollo', color: '#ff9a3c', agents: ['backend', 'frontend', 'fullstack', 'dba', 'integrator', 'mobile', 'refactor', 'migrator', 'debugger', 'performance', 'figma-to-code', 'laravel', 'base-datos', 'depurador', 'rendimiento'] },
+  { id: 'inteligencia', label: 'Guarnición de QA y Seguridad', color: '#ff5a5a', agents: ['tester', 'e2e', 'security', 'a11y', 'responsive', 'deps-auditor', 'netsec', 'seguridad'] },
+  { id: 'flota', label: 'Bahía de Infraestructura', color: '#4aa3ff', agents: ['devops', 'cicd', 'sre', 'cloud', 'iac', 'k8s', 'backup-dr', 'cost-optimizer', 'windows-admin'] },
+  { id: 'diplomacia', label: 'Embajada de Negocio y Documentación', color: '#d9c7a0', agents: ['proposal', 'reporter', 'copywriter', 'analyst', 'brand', 'legal-docs', 'presentation', 'landing', 'docs', 'pr-writer', 'translator', 'documentador'] },
+  { id: 'taller', label: 'Templo de Diseño y UX', color: '#b18cff', agents: ['designer', 'ui-designer', 'design-system', 'illustrator', 'motion', 'dataviz', 'ux-researcher'] },
+  { id: 'reconocimiento', label: 'Radar de Investigación y Datos', color: '#4ade80', agents: ['researcher', 'scraper', 'summarizer', 'datos-ia'] },
 ];
-export const OPS_ROOM = { id: 'ops', label: 'Sala de Operaciones', color: '#7dd3fc' };
+export const OPS_ROOM = { id: 'ops', label: 'Operaciones de Sistemas', color: '#7dd3fc' };
 
 const DEPT_BY_AGENT = new Map(DEPARTMENTS.flatMap((d) => d.agents.map((a) => [a, d.id])));
 const KEYWORDS = [ // en orden: gana la primera que coincida (las de español van antes para que «arquitecto» no caiga en diseño por «ui»)
@@ -49,9 +49,6 @@ const MARKETING_BY_AGENT = new Map(MARKETING_DEPARTMENTS.flatMap((d) => d.agents
 /** Salas de un modo de la oficina (sistemas o marketing). */
 export const deptsOf = (space) => (space === 'marketing' ? MARKETING_DEPARTMENTS : DEPARTMENTS);
 
-/** Atuendo de un agente: el de su departamento de sistemas (es el mismo personaje en los dos modos) o, si solo es de marketing, el de su sala. */
-export const lookOf = (agent, dept) => (dept.look ? DEPT_BY_AGENT.get(agent) ?? dept.look : dept.id);
-
 export function deptOf(agent, space) {
   if (space === 'marketing') return MARKETING_BY_AGENT.get(agent) ?? MARKETING_KEYWORDS.find(([re]) => re.test(agent))?.[1] ?? MARKETING_DEPARTMENTS[0].id;
   if (DEPT_BY_AGENT.has(agent)) return DEPT_BY_AGENT.get(agent);
@@ -72,7 +69,7 @@ export const ROOM_ORDER = [...DEPARTMENTS.map((d) => d.id), OPS_ROOM.id];
 // El diseño base mide 290 px de ancho de sala; el espacio sobrante se reparte para que todo quede centrado.
 const EXTRA = ROOM_W - 290;
 const X1 = 18 + EXTRA * 0.25; const X2 = 160 + EXTRA * 0.75;
-const DESK_SLOTS = [[X1, 66], [X2, 66], [X1, 150], [X2, 150]];
+export const DESK_SLOTS = [[X1, 66], [X2, 66], [X1, 150], [X2, 150]];
 export const DESK = { w: 112, h: 52 };
 export const SEAT = { dx: 34, dy: 44 }; // el personaje se sienta a la izquierda; el monitor queda a la derecha
 const LOUNGE = { x: 10 + EXTRA / 2, y: 226, dx: 34, dy: 48, cols: 8 };
@@ -82,9 +79,18 @@ const LOUNGE_PAD = 32; // distancia mínima del centro del personaje al borde: m
 const LOUNGE_MIN_DX = 26; // separación mínima entre personajes al compactar (se solapan un poco, se siguen distinguiendo)
 
 /** Pies (relativos a la sala) del i-ésimo de n agentes en descanso. Con muchos, se compacta para no salirse. */
-export function loungeSlot(i, n) {
+export function loungeSlot(i, n, space) {
   const room = LOUNGE_BOTTOM - LOUNGE.y - CHAR.h; // alto disponible entre la primera y la última fila
   const baseRows = Math.floor(room / LOUNGE.dy) + 1;
+  if (space === 'marketing' && n <= baseRows * LOUNGE.cols) {
+    const rows = Math.ceil(n / LOUNGE.cols);
+    const cols = Math.ceil(n / rows);
+    const row = Math.floor(i / cols);
+    const count = Math.min(cols, n - row * cols);
+    const x = ROOM_W / 2 + (i % cols - (count - 1) / 2) * 42;
+    const y = LOUNGE.y + CHAR.h + (room - (rows - 1) * LOUNGE.dy) / 2 + row * LOUNGE.dy;
+    return { x, y };
+  }
   if (n <= baseRows * LOUNGE.cols) { // caben con la distribución de siempre
     return { x: LOUNGE.x + (i % LOUNGE.cols) * LOUNGE.dx + CHAR.w / 2, y: LOUNGE.y + Math.floor(i / LOUNGE.cols) * LOUNGE.dy + CHAR.h };
   }
@@ -142,10 +148,10 @@ export function layoutOffice(agents, tasks, space) {
         d.occupied = true;
         x = d.x + SEAT.dx; y = d.y + SEAT.dy; seat = 'desk';
       } else {
-        const p = loungeSlot(lounge++, loungeCount);
+        const p = loungeSlot(lounge++, loungeCount, space);
         x = room.rect.x + p.x; y = room.rect.y + p.y; seat = 'lounge';
       }
-      chars.push({ agent: a.name, dept: dept.id, look: lookOf(a.name, dept), x, y, seat, state: st ? STATE_OF[st.task.status] : 'idle', taskId: st?.task.id ?? null });
+      chars.push({ agent: a.name, dept: dept.id, look: dept.look ?? dept.id, x, y, seat, state: st ? STATE_OF[st.task.status] : 'idle', taskId: st?.task.id ?? null });
     }
   }
   return { rooms, chars };
@@ -186,6 +192,7 @@ export function stepToward(pos, target, dist) {
 }
 
 /** Destino aleatorio cercano a `home` para que los agentes libres deambulen sin salirse de su zona. */
-export function wanderTarget(home, rnd = Math.random) {
-  return { x: home.x + Math.round((rnd() * 2 - 1) * 14), y: home.y + Math.round((rnd() * 2 - 1) * 4) };
+export function wanderTarget(home, rnd = Math.random, space) {
+  const dx = space === 'marketing' ? 4 : 14;
+  return { x: home.x + Math.round((rnd() * 2 - 1) * dx), y: home.y + Math.round((rnd() * 2 - 1) * 4) };
 }

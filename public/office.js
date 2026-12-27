@@ -1,10 +1,10 @@
 // Renderizado pixel-art 2D de la oficina (Canvas): salas con ventanales al espacio, escritorios con
 // hologramas, props temáticos y personajes animados (caminan, teclean, saludan, parpadean, se averían).
-import { CANVAS, CHAR, deptsOf, OPS_ROOM, DESK, GAP, layoutOffice, stepToward, wanderTarget } from './office-layout.js';
+import { CANVAS, CHAR, deptsOf, OPS_ROOM, DESK, DESK_SLOTS, GAP, layoutOffice, stepToward, wanderTarget } from './office-layout.js';
 import { getSprite } from './sprites.js';
 import { drawHq, hqTitle } from './ops-room.js';
 import { SCENES, EMBLEMS } from './scenes.js';
-import { DEFAULT_SKIN, deptView } from './skins.js';
+import { DEFAULT_SKIN, deptView, uniformLabel } from './skins.js';
 import { arc, progress, prune, FLIGHT_MS } from './comms.js';
 
 const FONT = '"Cascadia Mono", Consolas, monospace';
@@ -55,11 +55,36 @@ function buildRoomLayer(dept, w, h, ops = false, skin = DEFAULT_SKIN) {
   if (!ops) {
     ctx.fillStyle = dept.color + '12'; ctx.fillRect(6, 214, w - 12, h - 220);
     ctx.strokeStyle = dept.color + '55'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]); ctx.strokeRect(6.5, 214.5, w - 13, h - 221); ctx.setLineDash([]);
-    ctx.fillStyle = dept.color + '99'; ctx.font = `bold 10px ${FONT}`; ctx.fillText('DESCANSO', 12, 226 - 4 + 0);
+    px(ctx, 6, 211, w - 12, 16, '#060b15');
+    ctx.fillStyle = dept.color; ctx.font = 'bold 14px ' + FONT; ctx.textAlign = 'center';
+    ctx.fillText(uniformLabel(skin, dept), w / 2, 224, w - 24);
     // alfombrillas bajo escritorios y línea guía
-    for (const [dx, dy] of [[18, 66], [160, 66], [18, 150], [160, 150]]) px(ctx, dx - 4, dy + 8, DESK.w + 8, DESK.h + 14, '#00000030');
+    for (const [dx, dy] of DESK_SLOTS) px(ctx, dx - 4, dy + 8, DESK.w + 8, DESK.h + 4, '#00000040');
     ctx.fillStyle = dept.color + '33';
     for (let x = 10; x < w - 10; x += 12) ctx.fillRect(x, 207, 6, 2);
+  }
+  if (skin.scene !== 'orbital') {
+    // Bastidores empotrados y balizas a ambos lados del hangar.
+    for (const x of [8, w - 30]) {
+      px(ctx, x, 64, 22, 139, skin.frame);
+      for (let row = 0; row < 6; row++) {
+        const y = 67 + row * 23;
+        px(ctx, x + 2, y, 18, 20, skin.metalDark);
+        px(ctx, x + 2, y, 18, 2, skin.metal);
+        for (let j = 0; j < 3; j++) px(ctx, x + 5, y + 5 + j * 3, 12, 2, '#080e18');
+        px(ctx, x + 5, y + 16, 3, 2, dept.color);
+        px(ctx, x + 10, y + 16, 6, 2, skin.holo + '88');
+      }
+    }
+    if (!ops) {
+      for (const x of [w / 2 - 29, w / 2 + 25]) {
+        px(ctx, x, 62, 4, 144, skin.floor.joint);
+        for (let y = 68; y < 200; y += 24) px(ctx, x + 1, y, 2, 14, dept.color + '88');
+      }
+      for (let x = 12; x < w - 18; x += 10) {
+        for (let j = 0; j < 5; j++) px(ctx, x + 4 - j, 206 + j, 5, 1, dept.color + 'aa');
+      }
+    }
   }
   // borde
   ctx.strokeStyle = dept.color; ctx.lineWidth = 2; ctx.strokeRect(1, 1, w - 2, h - 2);
@@ -92,7 +117,13 @@ function drawWindow(ctx, room, dept, t, skin) {
       const inset = Math.floor(w * 0.18 - row * 0.45);
       for (const dx of [inset, w - inset - 5]) px(ctx, x + dx, y + row, 5, 1, skin.frame);
     }
-  } else for (let bx = 72; bx < w; bx += 72) px(ctx, x + bx, y, 3, h, skin.frame);
+  } else {
+    for (let bx = 72; bx < w - 12; bx += 72) {
+      px(ctx, x + bx, y, 4, h, skin.frame);
+      px(ctx, x + bx, y, 1, h, skin.metal);
+      for (let j = 0; j < 7; j++) px(ctx, x + bx - 7 + j, y + j, 18 - j * 2, 1, skin.frame);
+    }
+  }
   ctx.restore();
   ctx.strokeStyle = dept.color + '66'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   const seed = hash(dept.id);
@@ -185,6 +216,12 @@ function drawDeskFront(ctx, d, state, t, skin) {
   px(ctx, d.x, d.y + 30, d.w, 8, D.top); px(ctx, d.x, d.y + 30, d.w, 1, D.topHi); // tablero
   px(ctx, d.x, d.y + 38, d.w, 14, D.body); px(ctx, d.x, d.y + 38, d.w, 1, D.bodyDark);
   px(ctx, d.x + 6, d.y + 38, 4, 14, D.leg); px(ctx, d.x + d.w - 10, d.y + 38, 4, 14, D.leg);
+  if (skin.scene !== 'orbital') {
+    px(ctx, d.x + 15, d.y + 40, 82, 10, D.bodyDark);
+    for (let i = 0; i < 9; i++) px(ctx, d.x + 18 + i * 4, d.y + 42, 2, 6, D.leg);
+    px(ctx, d.x + 60, d.y + 43, 19, 3, state ? STATE_COLOR[state] ?? skin.holo : skin.holo + '66');
+    for (let i = 0; i < 3; i++) px(ctx, d.x + 82 + i * 5, d.y + 43, 3, 3, i ? D.topHi : skin.holo);
+  }
   px(ctx, d.x + 16, d.y + 31, 28, 5, '#2a3042'); px(ctx, d.x + 17, d.y + 32, 26, 1, '#4a5470'); // teclado
   if (state === 'working' && Math.floor(t * 9) % 2) px(ctx, d.x + 20 + (Math.floor(t * 9) % 18), d.y + 33, 3, 1, skin.holo);
   px(ctx, d.x + 54, d.y + 24, 6, 7, '#d9d9e0'); px(ctx, d.x + 60, d.y + 26, 2, 3, '#d9d9e0'); // taza
@@ -444,7 +481,7 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
         const atGoal = Math.hypot(a.x - a.goal.x, a.y - a.goal.y) < 0.5;
         if (atGoal) {
           a.pause -= dt;
-          if (a.pause <= 0) { a.goal = wanderTarget(a.home); a.pause = 2 + Math.random() * 6; }
+          if (a.pause <= 0) { a.goal = wanderTarget(a.home, Math.random, model.space); a.pause = 2 + Math.random() * 6; }
         }
       } else { a.goal = a.home; }
       const speed = a.seat === 'desk' ? WALK_DESK : WALK_IDLE;
@@ -501,11 +538,14 @@ export function createOffice(canvas, { onSelect, onSelectAgent, onSelectLeader }
       const a = actors.get(hover);
       if (a) {
         const text = `${a.agent} · ${a.state === 'idle' ? 'libre' : { working: 'trabajando', queued: 'en cola', review: 'por revisar', failed: 'falló' }[a.state]}`;
-        ctx.font = `bold 11px ${FONT}`; ctx.textAlign = 'left';
-        const tw = ctx.measureText(text).width + 12;
-        const tx = Math.max(2, Math.min(a.x - tw / 2, CANVAS.w - tw - 2)); const ty = Math.max(2, a.y - CHAR.h - 34);
-        px(ctx, tx, ty, tw, 18, '#000e'); ctx.strokeStyle = skin.ui.gold; ctx.lineWidth = 1; ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 17);
-        ctx.fillStyle = skin.ui.gold; ctx.fillText(text, tx + 6, ty + 13);
+        const label = uniformLabel(skin, depts.find(d => d.id === a.dept), a.agent);
+        ctx.font = 'bold 16px ' + FONT; ctx.textAlign = 'left';
+        const tw = Math.min(CANVAS.w - 4, Math.max(ctx.measureText(label).width, ctx.measureText(text).width) + 20);
+        const tx = Math.max(2, Math.min(a.x - tw / 2, CANVAS.w - tw - 2));
+        const ty = Math.max(2, a.y - CHAR.h - (a.seat === 'lounge' ? 80 : 55));
+        px(ctx, tx, ty, tw, 46, '#060b15f5'); ctx.strokeStyle = skin.ui.gold; ctx.lineWidth = 1; ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 45);
+        ctx.fillStyle = skin.ui.gold; ctx.fillText(label, tx + 10, ty + 19, tw - 20);
+        ctx.font = '14px ' + FONT; ctx.fillStyle = skin.ui.text; ctx.fillText(text, tx + 10, ty + 37, tw - 20);
       }
     }
     if (!reduced) raf = requestAnimationFrame(draw);

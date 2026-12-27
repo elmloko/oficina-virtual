@@ -1,5 +1,5 @@
 // Modos de la oficina: «sistemas» (el de siempre) y «marketing». Datos puros, sin DOM: los usan la web y el servidor.
-// Cada modo tiene sus agentes, sus salas y su escenario; los personajes (avatares) son los mismos en ambos.
+// Cada modo tiene sus agentes, sus salas y su escenario; el uniforme depende de la sala actual.
 export const DEFAULT_SPACE = 'sistemas';
 export const SPACES = {
   sistemas: { id: 'sistemas', label: 'Sistemas', icon: '💻', tagline: 'Desarrollo, servidores, seguridad, datos y documentación' },
@@ -7,18 +7,15 @@ export const SPACES = {
 };
 export const SPACE_IDS = Object.keys(SPACES);
 
-/**
- * Salas del modo marketing. `look`: departamento de sistemas cuyo atuendo visten sus agentes propios
- * (los que también trabajan en sistemas conservan el suyo: es el mismo personaje en otra oficina).
- */
+/** Cada sala viste a todo su equipo con el uniforme de su equivalente en Sistemas. */
 export const MARKETING_DEPARTMENTS = [
   { id: 'mk-direccion', label: 'Alto Mando de Marketing', color: '#ffc94a', look: 'mando', agents: ['estratega-marketing', 'brand', 'proposal', 'lanzamientos', 'growth', 'naming', 'relaciones-publicas', 'eventos', 'ventas'] },
   { id: 'mk-publicidad', label: 'Hangar de Publicidad', color: '#ff8a5c', look: 'hangar', agents: ['publicidad', 'email-marketing', 'landing', 'google-ads', 'meta-ads', 'tiktok-ads', 'linkedin-ads', 'remarketing', 'promociones'] },
-  { id: 'mk-contenido', label: 'Archivo de Contenidos', color: '#ffe0a8', look: 'diplomacia', agents: ['contenido', 'seo', 'copywriter', 'translator', 'copy-ventas', 'storytelling', 'fichas-producto', 'ebooks', 'seo-local'] },
-  { id: 'mk-redes', label: 'Radar de Redes Sociales', color: '#5fd8c0', look: 'reconocimiento', agents: ['redes-sociales', 'community-manager', 'instagram', 'tiktok', 'youtube', 'linkedin-marca', 'influencers', 'whatsapp-marketing'] },
-  { id: 'mk-imagen', label: 'Taller de Holoimagen', color: '#ff8ad0', look: 'taller', agents: ['creador-imagenes', 'illustrator', 'designer', 'ui-designer', 'presentation', 'director-arte', 'carruseles', 'infografias', 'miniaturas', 'packaging', 'prompts-imagen'] },
   { id: 'mk-video', label: 'Holocine · Video', color: '#b79cff', look: 'inteligencia', agents: ['creador-videos', 'guionista', 'motion', 'reels', 'editor-video', 'podcast', 'animador', 'prompts-video'] },
   { id: 'mk-analitica', label: 'Analítica de la Flota', color: '#7cc4ff', look: 'flota', agents: ['analista-marketing', 'analyst', 'researcher', 'reporter', 'dataviz', 'summarizer', 'competencia', 'investigador-mercado', 'cliente-ideal', 'cro', 'medicion-web', 'presupuesto-marketing'] },
+  { id: 'mk-contenido', label: 'Archivo de Contenidos', color: '#ffe0a8', look: 'diplomacia', agents: ['contenido', 'seo', 'copywriter', 'translator', 'copy-ventas', 'storytelling', 'fichas-producto', 'ebooks', 'seo-local'] },
+  { id: 'mk-imagen', label: 'Taller de Holoimagen', color: '#ff8ad0', look: 'taller', agents: ['creador-imagenes', 'illustrator', 'designer', 'ui-designer', 'presentation', 'director-arte', 'carruseles', 'infografias', 'miniaturas', 'packaging', 'prompts-imagen'] },
+  { id: 'mk-redes', label: 'Radar de Redes Sociales', color: '#5fd8c0', look: 'reconocimiento', agents: ['redes-sociales', 'community-manager', 'instagram', 'tiktok', 'youtube', 'linkedin-marca', 'influencers', 'whatsapp-marketing'] },
 ];
 
 /** Agentes propios del modo marketing (la oficina los crea; sus definiciones viven en server/marketing-agents.js). */

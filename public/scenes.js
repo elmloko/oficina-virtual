@@ -42,16 +42,25 @@ function drift(ctx, x, y, w, h, t, seed, n, vx, vy, col, size = 1, sway = 0) {
 
 // ---------- escenas ----------
 function space(ctx, x, y, w, h, t, seed, dept) {
-  sky(ctx, x, y, w, h, [[0, '#02030a'], [1, '#0a1030']]);
+  sky(ctx, x, y, w, h, [[0, '#201d4a'], [0.48, '#875482'], [0.78, '#ff9864'], [1, '#ffd586']]);
   ctx.fillStyle = dept.color + '14'; ctx.beginPath(); ctx.ellipse(x + w * ((seed % 70) / 100 + 0.1), y + h * 0.7, 46, 12, 0, 0, Math.PI * 2); ctx.fill();
   stars(ctx, x, y, w, h, t, seed);
-  const pw = w + 80;
-  const planetX = x + mod((seed % 200) - t * 1.6, pw) - 40;
-  const planetY = y + 12 + (seed % 9);
-  const pc = ['#c97a4a', '#4a8ac9', '#8ac94a', '#b36ac9', '#c9b34a', '#4ac9b3', '#c94a6a'][seed % 7];
-  ctx.fillStyle = pc; ctx.beginPath(); ctx.arc(planetX, planetY, 10, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#00000055'; ctx.beginPath(); ctx.arc(planetX + 4, planetY + 2, 8, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(planetX, planetY, 17, 4, -0.3, 0, Math.PI * 2); ctx.stroke();
+  const sun = x + w * (0.2 + rand01(seed, 8) * 0.6);
+  glow(ctx, '#ffae60', 'cc', 32, sun, y + 17);
+  ctx.fillStyle = '#ffedb5'; ctx.beginPath(); ctx.arc(sun, y + 17, 8, 0, Math.PI * 2); ctx.fill();
+  // Dos crestas y una estación de comunicaciones en primer plano.
+  for (let i = 0; i < w; i += 3) {
+    const ridge = 9 + Math.round(4 * Math.sin(i / 23 + seed) + 2 * Math.sin(i / 8));
+    px(ctx, x + i, y + h - ridge, 3, ridge, '#573959');
+    const near = 5 + Math.round(2 * Math.cos(i / 15 + seed) + rand01(seed, i) * 2);
+    px(ctx, x + i, y + h - near, 3, near, '#211f36');
+  }
+  const mast = x + (sun > x + w / 2 ? 42 : w - 42);
+  px(ctx, mast - 9, y + h - 10, 19, 9, '#15192b');
+  px(ctx, mast, y + 5, 2, h - 10, '#15192b');
+  px(ctx, mast - 4, y + 12, 10, 2, '#15192b');
+  px(ctx, mast, y + 4, 2, 2, Math.sin(t * 3) > 0 ? '#ff5040' : '#9e3744');
+  for (let i = -6; i <= 6; i += 4) px(ctx, mast + i, y + h - 8, 2, 1, '#ffce80');
   const cyc = 12; const prog = mod(t + (seed % cyc), cyc) / cyc;
   if (prog < 0.5) {
     const sx = x - 12 + (prog / 0.5) * (w + 24); const sy = y + 6 + (seed % 14);
