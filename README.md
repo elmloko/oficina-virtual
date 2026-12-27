@@ -114,6 +114,23 @@ El botón **🎙 Reunión** (cabecera) abre `/reunion.html` en otra pestaña: es
 - **Límites**: si dos hablan a la vez, la frase queda a nombre de uno; frases de menos de ~1 segundo pueden asignarse mal.
 - El proceso de voz va aparte del servidor (`server/voice-worker.js`) y se cierra a los 2 minutos sin uso para devolver la memoria. En Docker hay que reconstruir la imagen (`docker compose up -d --build`).
 
+## Imágenes y videos con IA
+
+Los agentes de marketing pueden pedir fotos, ilustraciones y clips reales (Sistema → Ajustes → **Imágenes y videos con IA**). Usa solo `OPENROUTER_API_KEY`, con saldo en la cuenta: OpenRouter cobra por pieza.
+
+- El agente escribe un bloque `<<<IMAGEN nombre.png 4:5 … IMAGEN>>>` o `<<<VIDEO nombre.mp4 9:16 8s … VIDEO>>>`; en el chat (y en Telegram) aparece un botón «Generar» con el precio aproximado. Nada se paga sin pulsarlo, salvo que enciendas «Imágenes sin preguntar». Los videos siempre se preguntan.
+- Tope diario propio (2 USD por defecto), aparte del tope de las misiones. Los precios mostrados son de referencia (diciembre de 2026); el gasto se anota con lo que informa OpenRouter.
+- Los videos son clips sueltos de 4 a 10 segundos: la oficina no los une. Si se reinicia a mitad de un video, lo retoma sin volver a pagarlo.
+- El agente nunca ve la clave. El prompt sí sale a OpenRouter y al proveedor del modelo.
+
+## Copias de seguridad
+
+Se hacen cuando pulsas «Copiar ahora» (Sistema → Ajustes → **Copias de seguridad**). El interruptor de esa tarjeta, apagado de fábrica, activa además una al día mientras la oficina esté abierta. Se guardan en `D:\Respaldos\oficina-virtual` si existe el disco D:, o en `data/respaldos`; se cambia ahí mismo o con `BACKUP_DIR`.
+
+- Incluye base de datos, adjuntos, archivos entregados, reuniones, agentes y el `.env` con tus claves y contraseñas, **sin cifrar**: no uses una carpeta compartida ni sincronizada con la nube. **No incluye** las copias de trabajo de git sin aplicar ni los modelos de voz.
+- Conserva 7 automáticas, 5 manuales y 3 previas a una restauración; las más viejas se borran solas.
+- «Restaurar» reinicia la oficina y antes guarda una copia de lo que tienes. No reemplaza los agentes que ya existen ni cambia los celulares vinculados. Del `.env` solo vuelven las claves que falten: las actuales, las rutas y los puertos no cambian.
+
 ## Mandar misiones desde el celular (Telegram)
 
 Un bot de Telegram que hace *long polling*: el PC solo abre conexiones de salida, **no se expone la oficina a internet** (no hay puertos abiertos, túnel ni login que mantener).

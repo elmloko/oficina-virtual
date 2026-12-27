@@ -8,6 +8,7 @@ import { deptView, stageFor, uniformLabel } from './skins.js';
 import { deptOf, deptsOf } from './office-layout.js';
 import { DEFAULT_SPACE, SPACES, spaceOfTask } from './spaces.js';
 import { createFilesUi, filesByAnswer } from './files-ui.js';
+import { createSettingsUi } from './settings-ui.js';
 import { attentionItems, transition, KIND_LABEL } from './attention.js';
 import { INBOX_KIND, preview as inboxPreview, chatThread, seenKey } from './inbox.js';
 import { createAlerts, SOUNDS } from './alerts.js';
@@ -1491,6 +1492,7 @@ function auditInfo(a) {
     'queue.pause': ['Cola en pausa', 'sys'], 'queue.resume': ['Cola reanudada', 'sys'], 'queue.cancel_all': ['Se canceló todo', 'sys'],
     'settings.update': ['Ajustes guardados', 'sys'], 'engine.enabled': ['Motor encendido', 'sys'], 'engine.disabled': ['Motor apagado', 'sys'], 'engine.model': ['Modelo cambiado', 'sys'],
     'provider.enabled': ['Proveedor encendido', 'sys'], 'provider.disabled': ['Proveedor apagado', 'sys'], 'provider.key_set': ['Clave guardada', 'sys'], 'provider.key_removed': ['Clave quitada', 'sys'],
+    'backup.create': ['Copia de seguridad', 'sys'], 'backup.restore': ['Copia restaurada', 'sys'], 'backup.settings': ['Ajustes de copias', 'sys'], 'media.generate': ['Imagen o video generado', 'task'], 'media.settings': ['Ajustes de imágenes y videos', 'sys'],
     'telegram.token_set': ['Bot de Telegram conectado', 'sys'], 'telegram.token_removed': ['Bot de Telegram quitado', 'sys'], 'telegram.edit_on': ['Edición desde el celular encendida', 'sys'], 'telegram.edit_off': ['Edición desde el celular apagada', 'sys'], 'telegram.paired': ['Celular vinculado', 'sys'], 'telegram.unpaired': ['Celular desvinculado', 'sys'],
   };
   const o = OTHER[a.action];
@@ -2110,6 +2112,7 @@ function setupVault() {
   });
   refreshVault();
   refreshTelegram().catch(() => {});
+  settingsUi.refresh();
 }
 
 // ---------- Telegram: conectar el bot y vincular el celular ----------
@@ -2430,9 +2433,12 @@ async function closeOffice(action) {
     if (!(await confirmDialog(restart ? 'Reiniciar con misiones en curso' : 'Detener con misiones en curso', `${e.message}. ¿Continuar?`))) return;
     await post(`/api/office/${action}`, { confirm: true });
   }
+  await waitRestart(restart ? 'Reiniciando la oficina… la página se recargará sola.' : 'Deteniendo la oficina…', before);
+}
+/** Espera a que la oficina vuelva (o quede detenida) y recarga la página. */
+async function waitRestart(msg, before = state.server?.started_at) {
   closingOffice = true;
   for (const b of document.querySelectorAll('#office-restart, #office-stop')) b.disabled = true;
-  const msg = restart ? 'Reiniciando la oficina… la página se recargará sola.' : 'Deteniendo la oficina…';
   $('#office-status').textContent = msg; toast(msg, false);
   for (const end = Date.now() + 30_000; Date.now() < end;) {
     await new Promise((ok) => setTimeout(ok, 500));
@@ -2534,6 +2540,8 @@ function renderSpacesCard() {
       sw);
   }) : [el('p', { className: 'hint', textContent: 'El servidor en marcha es anterior a esta función: reinicia la oficina (pestaña Resumen → Reiniciar).' })]));
 }
+
+const settingsUi = createSettingsUi({ el, $, api, apiPut, post, toast, guard, confirmDialog, switchBtn, fmtSize, waitRestart, goto: (tab) => $(`[data-tab="${tab}"]`).click() });
 
 // ---------- archivos entregados ----------
 let filesRev = 0; // cambia cuando llegan o se quitan archivos: los paneles abiertos se vuelven a pintar
@@ -2639,6 +2647,9 @@ function connect() {
       refreshState().catch(() => {}); // cambiaste de modo en otra pestaña
     } else if (m.type === 'files') {
       filesChanged();
+      settingsUi.media().catch(() => {}); // lo gastado hoy
+    } else if (m.type === 'backups') {
+      settingsUi.backups().catch(() => {});
     } else if (m.type === 'trash') {
       refreshTrash();
     } else if (m.type === 'telegram') {

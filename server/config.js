@@ -75,6 +75,8 @@ export const config = {
   worktreesDir: process.env.WORKTREES_DIR || join(root, 'data', 'worktrees'),
   attachmentsDir: process.env.ATTACHMENTS_DIR || join(root, 'data', 'attachments'),
   deliverablesDir: process.env.DELIVERABLES_DIR || join(root, 'data', 'entregas'), // copia de los archivos que entregan los agentes
+  // Copias de seguridad: mejor en otro disco que la oficina. Se cambia en Sistema → Ajustes.
+  backupDir: process.env.BACKUP_DIR || (process.platform === 'win32' && !/^d:/i.test(root) && existsSync('D:\\') ? 'D:\\Respaldos\\oficina-virtual' : join(root, 'data', 'respaldos')),
   meetingsDir: process.env.MEETINGS_DIR || join(root, 'data', 'reuniones'), // audio de las reuniones
   voiceModelsDir: process.env.VOICE_MODELS_DIR || join(root, 'data', 'modelos-voz'), // «Reunión»: transcripción y voces, en local
 };

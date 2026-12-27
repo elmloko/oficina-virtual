@@ -36,7 +36,7 @@ const REVIEW_PATCH_LIMIT = 20_000; // diff que se entrega a quien revisa una mis
  * Cola con límite de concurrencia por motor, dependencias entre tareas, presupuesto y timeout.
  * emit(taskId, extra) avisa a la UI. spawnFn, fetchFn y registry son inyectables para pruebas.
  */
-export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot, deliverablesDir = null } = {}) {
+export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot, deliverablesDir = null, media = null } = {}) {
   const active = { claude: 0, ollama: 0 };
   let paused = false;
   // Límites editables desde la web (se leen en cada ciclo); los proveedores en internet comparten `max_api`.
@@ -383,8 +383,9 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (!deliverablesDir || !task || task.kind === 'objective') return result;
     let text = result;
     try {
-      const { files, text: clean } = parseDeliveries(result);
       const turn = db.events(id).filter((e) => e.kind === 'answer').length; // esta respuesta es la siguiente a las ya guardadas
+      if (media) result = text = media.collect(task, result, turn); // imágenes y videos que pide generar
+      const { files, text: clean } = parseDeliveries(result);
       const w = written.get(id);
       const found = new Map(); // ruta → nombre para mostrar
       const add = (path, name) => { if (!isPrivate(name) && !found.has(path)) found.set(path, name); };
@@ -582,7 +583,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (deliverablesDir && task.kind !== 'objective') {
       for (const depId of [...new Set([...task.depends_on, ...(task.review_of ? [task.review_of] : [])])]) parts.push(await deliveredSection(deliverablesDir, db.deliverables(depId), `Archivos que entregó la misión #${depId}`));
       parts.push(await deliveredSection(deliverablesDir, db.deliverables(task.id), 'Archivos que ya entregaste (si te piden cambios, entrega el archivo completo con el mismo nombre)'));
-      if (!task.consult_of && !task.review_of) parts.push(deliveryPrompt(task.mode === 'edit' || task.mode === 'full'));
+      if (!task.consult_of && !task.review_of) parts.push(deliveryPrompt(task.mode === 'edit' || task.mode === 'full'), media?.promptFor(task));
     }
     const files = await promptSection(attachmentsDir, db.attachments(task.id), task.engine);
     if (files) parts.push(files);
@@ -899,5 +900,5 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     };
   }
 
-  return { setDown, down: () => [...downEngines], infraToken: (id) => infraTokens.get(id) ?? null, log, enqueue, reply, cancel, changes: changesOf, applyChanges, discardChanges, cancelAll, setPaused, snapshot, kick: pump, stats: () => ({ active: { ...active }, limit: limits(), waiting: waiting.length, paused, off: db.disabledEngines() }) };
+  return { saveDeliverable, setDown, down: () => [...downEngines], infraToken: (id) => infraTokens.get(id) ?? null, log, enqueue, reply, cancel, changes: changesOf, applyChanges, discardChanges, cancelAll, setPaused, snapshot, kick: pump, stats: () => ({ active: { ...active }, limit: limits(), waiting: waiting.length, paused, off: db.disabledEngines() }) };
 }

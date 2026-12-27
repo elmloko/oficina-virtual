@@ -56,7 +56,7 @@ export function parseAllowed(raw) {
  * devuelve true si el código era correcto. `download(id)`: contenido (Buffer) de un archivo entregado.
  * `canEdit()`: ¿se permite editar y aplicar desde el celular? `isolates(ruta)`: ¿el proyecto se edita en una copia aislada?
  */
-export function createTelegramBot({ token, allowed, api, download, pair = () => false, canEdit = () => false, isolates = canIsolate, onStatus = () => {}, fetchFn = fetch, logger = { info() {}, warn() {}, error() {} }, now = Date.now, pollSeconds = 25 }) {
+export function createTelegramBot({ token, allowed, api, download, pair = () => false, canEdit = () => false, isolates = canIsolate, mediaPollMs = 5000, onStatus = () => {}, fetchFn = fetch, logger = { info() {}, warn() {}, error() {} }, now = Date.now, pollSeconds = 25 }) {
   if (!token) throw new Error('Falta el token del bot');
   const redact = (s) => String(s).split(token).join('***');
   let running = false;
@@ -84,6 +84,22 @@ export function createTelegramBot({ token, allowed, api, download, pair = () => 
   /** Archivos de una misión, solo la última versión de cada uno. */
   const filesOf = async (id) => { const r = await api('GET', `/api/tasks/${id}/files`); return Array.isArray(r.body) ? latest(r.body) : []; };
   const fileRows = (files) => files.slice(0, 10).map((f) => [btn(`📎 ${baseName(f.name)}`, `file:${f.id}`)]);
+
+  /** Imágenes y videos que el agente pidió y esperan tu permiso (cada uno cuesta dinero). */
+  const mediaOf = async (id) => { const r = await api('GET', `/api/tasks/${id}/media`); return Array.isArray(r.body) ? r.body.filter((m) => ['pending', 'failed'].includes(m.status)) : []; };
+  const mediaRows = (list) => list.slice(0, 8).map((m) => [btn(`${m.kind === 'video' ? '🎬' : '🎨'} Generar ~$${m.est_usd.toFixed(m.est_usd < 0.1 ? 3 : 2)} · ${m.name}`, `gen:${m.id}`)]);
+  /** Espera la pieza sin frenar al bot y la envía. */
+  async function sendWhenReady(m, chat) {
+    for (const end = Date.now() + 35 * 60_000; Date.now() < end;) {
+      await new Promise((r) => { setTimeout(r, mediaPollMs).unref?.(); });
+      const list = (await api('GET', `/api/tasks/${m.task_id}/media`).catch(() => null))?.body;
+      if (!Array.isArray(list)) continue;
+      const cur = list.find((x) => x.id === m.id);
+      if (cur?.status === 'running') continue;
+      if (cur?.status === 'done' && cur.file_id) { const err = await taps.file(String(cur.file_id), chat); if (err) await say(chat, err); return; }
+      return say(chat, cur?.status === 'failed' ? `✖ No se generó «${m.name}»: ${cur.error}` : `«${m.name}» está en la oficina.`, cur?.status === 'failed' ? mediaRows([cur]) : []);
+    }
+  }
 
   async function sendBuffer(chatId, name, buf, caption) {
     if (buf.length > MAX_FILE) return `✖ «${name}» pesa más de 50 MB, el tope de Telegram: ábrelo en la oficina.`;
@@ -262,6 +278,7 @@ export function createTelegramBot({ token, allowed, api, download, pair = () => 
       const text = [`#${t.id} ${oneLine(t.title)}`, `${t.kind === 'objective' ? 'coordinador' : t.agent}${t.project ? ` · ${t.project}` : ''} · ${STATUS[t.status] ?? t.status}${t.cost_usd ? ` · $${t.cost_usd.toFixed(3)}` : ''}`,
         ...(t.error ? [`Error: ${t.error}`] : []), '', result || '(sin resultado todavía)'].join('\n');
       return { text, buttons: [
+        ...mediaRows(await mediaOf(id)),
         ...fileRows(await filesOf(id)),
         ...(text.length > MAX_TEXT ? [[btn('📄 Recibir el texto completo', `full:${id}`)]] : []),
         ...(t.change_state === 'pending' && t.status !== 'running' ? [[btn('✎ Ver cambios por aplicar', `cambios:${id}`)]]
@@ -348,6 +365,12 @@ export function createTelegramBot({ token, allowed, api, download, pair = () => 
       return sendBuffer(chat, `mision-${v}.diff`, Buffer.from(c.patch), `Cambios de #${v}${c.truncated ? ' (recortado: el resto, en la oficina)' : ''}`);
     },
     async drop(v, chat) { return draftOf(v, chat, ['new', 'reply', 'apply', 'discard']) ? 'De acuerdo, no hago nada.' : GONE; },
+    async gen(v, chat) {
+      const r = await api('POST', `/api/media/${v}/generate`, {});
+      if (r.status !== 202) return failMsg(r);
+      sendWhenReady(r.body, chat).catch((e) => logger.warn(`Telegram: ${redact(e.message)}`));
+      return `Generando «${r.body.name}» (~$${r.body.est_usd.toFixed(3)})… te ${r.body.kind === 'video' ? 'lo envío en unos minutos' : 'la envío en cuanto esté'}.`;
+    },
     async full(v, chat) {
       const r = await api('GET', '/api/state');
       const t = r.body?.tasks?.find((x) => x.id === Number(v));
@@ -412,9 +435,10 @@ export function createTelegramBot({ token, allowed, api, download, pair = () => 
       if (notified.has(key)) continue;
       notified.add(key);
       const files = ev.kind === 'failed' ? [] : await filesOf(t.id).catch(() => []);
+      const asked = ev.kind === 'failed' ? [] : await mediaOf(t.id).catch(() => []);
       const body = ev.kind === 'question' ? `\n\n${(t.result ?? '').trim().slice(-500)}\n\nContesta respondiendo a este mensaje (o con /responder ${t.id} …)`
-        : `${t.change_state === 'pending' ? '\n✎ Tiene cambios por aplicar' : ''}${files.length ? `\n📎 ${files.length} archivo(s)` : ''}\n\n/ver ${t.id} para leer el resultado`;
-      const buttons = [[btn('Ver resultado', `ver:${t.id}`), ...(t.change_state === 'pending' ? [btn('✎ Ver cambios', `cambios:${t.id}`)] : ev.kind === 'done' && t.status === 'review' ? [btn('✔ Aprobar', `ok:${t.id}`)] : [])]];
+        : `${t.change_state === 'pending' ? '\n✎ Tiene cambios por aplicar' : ''}${files.length ? `\n📎 ${files.length} archivo(s)` : ''}${asked.length ? `\n🎨 ${asked.length} pieza(s) por generar` : ''}\n\n/ver ${t.id} para leer el resultado`;
+      const buttons = [[btn('Ver resultado', `ver:${t.id}`), ...(t.change_state === 'pending' ? [btn('✎ Ver cambios', `cambios:${t.id}`)] : ev.kind === 'done' && t.status === 'review' ? [btn('✔ Aprobar', `ok:${t.id}`)] : [])], ...mediaRows(asked)];
       for (const chat of allowed) await say(chat, `${KIND_LABEL[ev.kind]} · #${t.id} ${oneLine(t.title).slice(0, 100)}${body}`, buttons);
     }
   }

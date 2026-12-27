@@ -19,7 +19,7 @@ export const baseName = (name) => String(name).split('/').pop();
 /** Solo la última versión de cada archivo de cada misión (la lista viene de la más reciente a la más antigua). */
 export function latestFiles(list) {
   const seen = new Set();
-  return [...list].sort((a, b) => b.id - a.id).filter((f) => { const k = `${f.task_id}/${f.name}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return [...list].sort((a, b) => b.id - a.id).filter((f) => { const k = f.media ? `pedido ${f.id}` : `${f.task_id}/${f.name}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 export function filterFiles(list, { q = '', kind = '', space = '', agent = '' } = {}) {
@@ -64,7 +64,10 @@ export function createFilesUi(deps) {
 
   const filesOf = (t) => {
     const key = `${t.id}:${t.finished_at ?? ''}:${t.status}`;
-    if (!byTask.has(key)) byTask.set(key, api(`/api/tasks/${t.id}/files`).catch(() => { byTask.delete(key); return []; }));
+    if (!byTask.has(key)) byTask.set(key, Promise.all([
+      api(`/api/tasks/${t.id}/files`).catch(() => { byTask.delete(key); return []; }),
+      api(`/api/tasks/${t.id}/media`).catch(() => []), // imágenes y videos pedidos que aún no son un archivo
+    ]).then(([files, asked]) => [...files, ...asked.filter((m) => m.status !== 'done').map((m) => ({ ...m, media: true }))]));
     return byTask.get(key);
   };
   const button = (text, title, fn, cls = '') => el('button', { type: 'button', className: cls, textContent: text, title, onclick: deps.guard(fn) });
@@ -78,7 +81,20 @@ export function createFilesUi(deps) {
     return el('span', { className: 'fi-icon' }, el('span', { textContent: iconOf(f.name) }), el('small', { textContent: extOf(f.name).toUpperCase() || '—' }));
   }
 
+  /** Imagen o video que el agente pidió y todavía no está generado. */
+  function mediaCard(m) {
+    const price = `~$${m.est_usd.toFixed(m.est_usd < 0.1 ? 3 : 2)}`;
+    const state = m.status === 'running' ? (m.kind === 'video' ? 'Generándose… un video tarda varios minutos' : 'Generándose…') : m.status === 'failed' ? `No se generó: ${m.error}` : `Por generar · ${price}`;
+    return el('div', { className: `file-card media ${m.status}` }, el('span', { className: 'fi-icon', textContent: m.kind === 'video' ? '🎬' : '🎨' }),
+      el('div', { className: 'fi-info' }, el('b', { textContent: m.name }), el('span', { className: 'muted', textContent: [m.ratio, m.seconds && `${m.seconds} s`].filter(Boolean).join(' · ') }), el('span', { textContent: state })),
+      ...(m.status === 'running' ? [] : [el('div', { className: 'fi-act' },
+        button(`${m.status === 'failed' ? 'Reintentar' : 'Generar'} (${price})`, `Se cobra en tu cuenta de OpenRouter. Modelo: ${m.model}`, async () => { await api(`/api/media/${m.id}/generate`, { method: 'POST', body: '{}' }); deps.toast('Generando… aparecerá aquí al terminar', false); }, 'primary'),
+        button('✖', 'Quitar este pedido', () => api(`/api/media/${m.id}`, { method: 'DELETE' })))]),
+      el('details', {}, el('summary', { textContent: 'Ver el prompt' }), el('p', { textContent: m.prompt })));
+  }
+
   function card(f, { full = false } = {}) {
+    if (f.media) return mediaCard(f);
     const open = el('button', { type: 'button', className: 'fi-open', title: `Ver ${f.name}`, onclick: () => view(f) }, thumb(f));
     open.setAttribute('aria-label', `Ver ${f.name}`);
     const meta = [deps.fmtSize(f.size), f.version > 1 && `versión ${f.version}`].filter(Boolean).join(' · ');
@@ -96,7 +112,7 @@ export function createFilesUi(deps) {
   /** Bloque «Archivos» de una misión para los paneles: aparece solo si entregó algo. */
   function block(t) {
     const box = el('div', { className: 'files-block', hidden: true });
-    filesOf(t).then((all) => { const files = latestFiles(all); if (files.length) { box.hidden = false; box.replaceChildren(el('h3', { textContent: `Archivos entregados (${files.length})` }), strip(files)); } });
+    filesOf(t).then((all) => { const files = latestFiles(all); if (files.length) { box.hidden = false; box.replaceChildren(el('h3', { textContent: `Archivos entregados (${files.filter((f) => !f.media).length})` }), strip(files)); } });
     return box;
   }
 

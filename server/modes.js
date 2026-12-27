@@ -89,11 +89,11 @@ export const MODE_INFO = {
   },
   mk_image: {
     label: 'Imagen, banner o pieza gráfica', level: 'read', agent: 'creador-imagenes',
-    prompt: 'Modo imagen. Entrega la pieza terminada como archivo SVG (con width, height y viewBox del formato pedido; si no lo indican, 1080x1080), con todo dentro del archivo y sin recursos externos. Si hace falta una fotografía o ilustración realista, entrega además un archivo de texto con el prompt para un generador de imágenes y di claramente que esa imagen no está generada.',
+    prompt: 'Modo imagen. Entrega la pieza terminada como archivo SVG (con width, height y viewBox del formato pedido; si no lo indican, 1080x1080), con todo dentro del archivo y sin recursos externos. Si hace falta una fotografía o ilustración realista, pídela a la oficina si abajo te dice que genera imágenes; si no, entrega un archivo de texto con el prompt para un generador y di claramente que esa imagen no está generada.',
   },
   mk_video: {
     label: 'Video: guion, storyboard y subtítulos', level: 'read', agent: 'creador-videos',
-    prompt: 'Modo video. Entrega: 1) archivo Markdown con guion y storyboard en tabla (segundo, plano, acción, locución, texto en pantalla, música); 2) archivo SRT con los subtítulos; 3) prompts por escena para un generador de video. Aclara que el MP4 no está renderizado y con qué herramienta montarlo.',
+    prompt: 'Modo video. Entrega: 1) archivo Markdown con guion y storyboard en tabla (segundo, plano, acción, locución, texto en pantalla, música); 2) archivo SRT con los subtítulos; 3) una toma por escena: pídelas a la oficina si abajo te dice que genera videos; si no, entrega los prompts por escena. Aclara que falta unir las tomas en un solo MP4 y con qué herramienta montarlo.',
   },
   mk_report: {
     label: 'Análisis de resultados o competencia', level: 'read', agent: 'analista-marketing',

@@ -81,6 +81,28 @@ export function openDb(file = config.dbFile) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_deliv_task ON deliverables(task_id, id);
+    CREATE TABLE IF NOT EXISTS media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      ratio TEXT,
+      seconds INTEGER,
+      turn INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      model TEXT,
+      est_usd REAL,
+      cost_usd REAL,
+      spent_before REAL NOT NULL DEFAULT 0,
+      job_url TEXT,
+      file_id INTEGER,
+      error TEXT,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_media_task ON media(task_id, id);
     CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id INTEGER NOT NULL,
@@ -260,6 +282,22 @@ export function openDb(file = config.dbFile) {
     addDeliverable: (d) => q.addDeliv.get(d.task_id, d.name, d.mime, d.size, d.sha, d.turn ?? 0, d.version ?? 1),
     deleteDeliverable: (id) => q.delDeliv.run(id).changes > 0,
     library: (limit = 1000) => q.library.all(limit),
+    /** Imágenes y videos pedidos por los agentes (pending | running | done | failed). */
+    media: {
+      get: (id) => db.prepare('SELECT * FROM media WHERE id = ?').get(id) ?? null,
+      ofTask: (id) => db.prepare('SELECT * FROM media WHERE task_id = ? ORDER BY id').all(id),
+      running: () => db.prepare("SELECT * FROM media WHERE status = 'running'").all(),
+      add: (m) => db.prepare('INSERT INTO media (task_id, kind, name, prompt, ratio, seconds, turn) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *').get(m.task_id, m.kind, m.name, m.prompt, m.ratio, m.seconds, m.turn),
+      dropPending: (taskId, name) => db.prepare("UPDATE media SET hidden = 1 WHERE task_id = ? AND name = ? AND status IN ('pending', 'failed')").run(taskId, name),
+      update(id, patch) { const k = Object.keys(patch); db.prepare(`UPDATE media SET ${k.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(patch), id); }, // las columnas las pone server/media.js, nunca el cliente
+      /** Gastado hoy, contando lo que está en curso por su precio aproximado. */
+      spentToday: () => db.prepare("SELECT COALESCE(SUM(spent_before + CASE WHEN status = 'running' THEN COALESCE(est_usd, 0) ELSE COALESCE(cost_usd, 0) END), 0) AS c FROM media WHERE date(started_at, 'localtime') = date('now', 'localtime')").get().c,
+    },
+    jsonSetting(key) { try { const v = JSON.parse(q.getSetting.get(key)?.value ?? '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } },
+    mediaSettings() { return this.jsonSetting('media'); },
+    setMediaSettings(v) { q.setSetting.run('media', JSON.stringify(v)); },
+    backupSettings() { return this.jsonSetting('backup'); },
+    setBackupSettings(v) { q.setSetting.run('backup', JSON.stringify(v)); },
     events: (id) => q.events.all(id),
     /** Lo que escribiste a los agentes (de todas las misiones), el más reciente primero y sin repetidos: para recuperarlo con ↑. */
     userHistory: (limit = 100) => q.userHistory.all(limit).map((r) => r.text),

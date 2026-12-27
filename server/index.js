@@ -35,6 +35,8 @@ import { pathToFileURL } from 'node:url';
 /** Días que una misión borrada se guarda en la papelera antes de borrarse del todo (TRASH_DAYS, 30 por defecto). */
 export const TRASH_DAYS = Math.max(1, Number(process.env.TRASH_DAYS) || 30);
 import { createTelegram } from './telegram.js';
+import { createMedia } from './media.js';
+import { createBackups, applyRestore } from './backup.js';
 import { createDispatcher, askClaude } from './dispatcher.js';
 import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
@@ -119,7 +121,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch, mediaOpts = {}, backupPaths = { dbFile: config.dbFile, envFile, dirs: { adjuntos: attachmentsDir, entregas: deliverablesDir, reuniones: meetingsDir, agentes: config.agentsDir } }, backupDir = config.backupDir } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -167,7 +169,9 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
   const sockets = new Set();
   const broadcast = (msg) => { const s = JSON.stringify(msg); for (const ws of sockets) if (ws.readyState === 1) ws.send(s); };
   const emit = (id, extra = {}) => { const task = db.getTask(id); if (task) broadcast({ type: 'task', task, ...extra }); };
-  const runner = createRunner(db, emit, { attachmentsDir, deliverablesDir, ...runnerOpts, providers, logger });
+  const media = createMedia({ db, logger, save: (...a) => runner.saveDeliverable(...a), onChange: (id) => broadcast({ type: 'files', task_id: id }), ...mediaOpts });
+  const backups = createBackups({ db, paths: backupPaths, defaultDir: backupDir, logger, onChange: () => broadcast({ type: 'backups' }) });
+  const runner = createRunner(db, emit, { media, attachmentsDir, deliverablesDir, ...runnerOpts, providers, logger });
   dispatcher ??= createDispatcher({ listAgents, agentsDir: config.agentsDir, logger, roster: (space, agents) => agentsIn(space, agents, db.agentSpaces()), ask: (p) => askClaude(p, { spawnFn: runnerOpts.spawnFn }) });
   // ---------- modos de la oficina: sistemas y marketing ----------
   /** Agentes con los modos en los que trabaja cada uno (la web muestra solo los del modo activo). */
@@ -495,6 +499,39 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (!telegram.unpair(r[1])) return send(res, 404, { error: 'Ese celular no está vinculado' });
       broadcast({ type: 'telegram' });
       return send(res, 200, telegram.status());
+    }
+
+    // --- imágenes y videos con IA ---
+    if (url.pathname === '/api/media') {
+      if (method === 'GET') return send(res, 200, media.status());
+      if (method === 'PUT') { try { media.setSettings(await readJson(req)); } catch (e) { return send(res, 400, { error: e.message }); } return send(res, 200, media.status()); }
+    }
+    if (method === 'GET' && url.pathname === '/api/media/balance') { try { return send(res, 200, await media.balance()); } catch (e) { return send(res, 409, { error: e.message }); } }
+    if ((r = m(/^\/api\/media\/(\d+)(\/generate)?$/)) && method === (r[2] ? 'POST' : 'DELETE')) {
+      try { if (r[2]) return send(res, 202, media.generate(Number(r[1]))); media.remove(Number(r[1])); return send(res, 200, { ok: true }); } catch (e) { return send(res, e.status ?? 409, { error: e.message }); }
+    }
+    if ((r = m(/^\/api\/tasks\/(\d+)\/media$/)) && method === 'GET') {
+      const task = db.getTask(Number(r[1]));
+      if (!task) return send(res, 404, { error: 'No existe' });
+      return send(res, 200, (task.kind === 'objective' ? db.children(task.id).map((c) => c.id) : [task.id]).flatMap((id) => media.ofTask(id)));
+    }
+
+    // --- copias de seguridad ---
+    if (url.pathname === '/api/backups') {
+      if (method === 'GET') return send(res, 200, await backups.status());
+      if (method === 'PUT') { const { dir, auto } = await readJson(req); await backups.setSettings({ dir, auto }); return send(res, 200, await backups.status()); }
+      if (method === 'POST') { try { await backups.run('manual'); } catch (e) { return send(res, 409, { error: e.message }); } return send(res, 200, await backups.status()); }
+    }
+    if ((r = m(/^\/api\/backups\/(oficina-[\d_-]+)\/restore$/)) && method === 'POST') {
+      if (!officeCtl.canRestart) return send(res, 409, { error: 'Para restaurar hay que reiniciar, y la oficina no se abrió con su lanzador: ciérrala y ábrela con iniciar-oficina.cmd' });
+      if (closing) return send(res, 409, { error: 'La oficina ya se está cerrando' });
+      if ((await readJson(req)).confirm !== true) return send(res, 409, { error: 'Restaurar reemplaza las misiones y ajustes actuales: requiere confirmación', needsConfirm: true, busy: busyTasks() });
+      await backups.order(r[1]);
+      closing = true;
+      logger.warn(`Restauración pedida: ${r[1]}`);
+      res.on('close', () => closeOffice(EXIT_RESTART));
+      res.setHeader('Connection', 'close');
+      return send(res, 202, officeInfo());
     }
 
     // --- archivos entregados por los agentes ---
@@ -1281,17 +1318,22 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     return runner.down();
   }
 
-  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, meetings, telegram };
+  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, meetings, telegram, media, backups };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { // vale en Windows y en Linux (Docker)
-  const { server, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, telegram } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
+  const log = createLogger({ echo: true });
+  const restored = await applyRestore({ dbFile: config.dbFile, envFile: config.envFile, dirs: { adjuntos: config.attachmentsDir, entregas: config.deliverablesDir, reuniones: config.meetingsDir, agentes: config.agentsDir } });
+  if (restored) log[restored.ok ? 'warn' : 'error'](restored.ok ? `Copia restaurada: ${restored.id}. Lo que había quedó guardado en ${restored.previous}${restored.keys ? ` · claves recuperadas: ${restored.keys}` : ''}` : `No se restauró la copia (la oficina sigue como estaba): ${restored.error}`);
+  const { server, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, telegram, media, backups } = createApp({ logger: log, officeCtl: officeCtlFromEnv() });
   server.listen(config.port, config.host, () => {
     scheduler.start();
     syncMarketing().catch((e) => logger.error(`No se pudieron crear los agentes de marketing: ${e.message}`));
     purgeOldTrash().catch((e) => logger.warn(`Papelera: ${e.message}`)); setInterval(() => purgeOldTrash().catch(() => {}), 6 * 3600_000).unref();
     refreshDown(); setInterval(refreshDown, 15_000).unref(); // monitor de servidores locales (solo en producción, no en tests)
     telegram.start(); // sin token no hace nada
+    media.resume();
+    setTimeout(() => backups.tick(), 60_000).unref(); setInterval(() => backups.tick(), 3600_000).unref(); // una copia al día, si la oficina está abierta
     logger.info(`Servidor iniciado en http://${config.host}:${config.port}`);
     console.log(`Oficina virtual en http://${config.host}:${config.port}`);
     if (process.connected) process.send('ready'); // el lanzador sabe así que el arranque fue bien
