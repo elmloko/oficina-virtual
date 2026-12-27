@@ -118,13 +118,15 @@ El botón **🎙 Reunión** (cabecera) abre `/reunion.html` en otra pestaña: es
 
 Un bot de Telegram que hace *long polling*: el PC solo abre conexiones de salida, **no se expone la oficina a internet** (no hay puertos abiertos, túnel ni login que mantener).
 
-1. Crea el bot con @BotFather y pon `TELEGRAM_BOT_TOKEN` en `.env`.
-2. Arranca el servidor y escríbele al bot. Te ignorará, pero el log del servidor mostrará tu id de chat; ponlo en `TELEGRAM_ALLOWED_CHATS` (varios, separados por coma) y reinicia. **Sin esa lista el bot queda apagado.**
-3. Comandos: `/estado`, `/pendientes`, `/nueva agente [@proyecto]: título`, `/ver 12`, `/responder 12 texto`, `/aprobar 12`, `/cancelar 12`.
+1. En Telegram, habla con @BotFather, envía `/newbot` y copia el token.
+2. En la oficina, abre Sistema → Ajustes → **Telegram**, pega el token y pulsa «Conectar» (se guarda en `.env`; no hace falta reiniciar).
+3. Pulsa «Vincular celular» y envíale al bot, desde tu celular, el código de 6 cifras (un solo uso, 10 minutos, se anula tras 5 intentos fallidos). Ahí mismo se desvincula.
 
-Seguridad: solo responde a chats privados de la lista (los demás se ignoran sin contestar); desde Telegram solo se crean misiones de **solo lectura** (máx. 5 cada 10 min), no se pueden editar archivos, aplicar/descartar cambios ni borrar, y responder a una misión que edita exige hacerlo en la oficina. Los mensajes que escribiste con el PC apagado se descartan al arrancar. Los avisos (terminó, falló, te pregunta) solo llevan el título; el resultado sale de tu PC únicamente cuando lo pides con `/ver` (o la pregunta del agente, para poder contestarla). Todo viaja por los servidores de Telegram, así que no lo uses con misiones cuyo contenido sea confidencial.
+Uso: escribe lo que necesitas y pulsa «Lanzar»; para contestarle a un agente, responde a su mensaje. Los avisos traen botones para ver el resultado, aprobar y recibir los archivos entregados (hasta 50 MB). Comandos: `/estado`, `/pendientes`, `/modo`, `/agentes`, `/nueva [agente] [@proyecto]: título`, `/editar [agente] [@proyecto]: título`, `/cambios 12`, `/ver 12`, `/archivos [12]`, `/responder 12 texto`, `/aprobar 12`, `/cancelar 12`.
 
-No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigiría login, HTTPS y un túnel (Cloudflare Tunnel/Tailscale), y hoy la oficina confía en que solo se accede desde `localhost`. Si lo necesitas, lo recomendable es Tailscale (acceso privado entre tus dispositivos) más un login.
+Seguridad: solo responde a chats privados vinculados, o listados en `TELEGRAM_ALLOWED_CHATS` (los demás se ignoran sin contestar); las misiones son de **solo lectura** salvo que elijas «Que edite archivos» (máx. 5 nuevas cada 10 min). Editar, contestar a una misión que edita, aplicar y descartar cambios piden confirmar con un botón, y si los cambios ya no son los que viste no se aplican. En proyectos con git se trabaja en una copia hasta que pulses «Aplicar»; sin git se edita directamente y el bot lo avisa antes. Todo eso se apaga en Ajustes → Telegram → «Editar y aplicar desde el celular». Operar servidores, el control total y borrar misiones no se pueden desde Telegram. Los mensajes que escribiste con el PC apagado se descartan al arrancar. Los avisos (terminó, falló, te pregunta) solo llevan el título; el resultado sale de tu PC únicamente cuando lo pides, igual que los archivos (o la pregunta del agente, para poder contestarla). Todo viaja por los servidores de Telegram, así que no lo uses con misiones cuyo contenido sea confidencial.
+
+No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigiría login, HTTPS y un túnel (Cloudflare Tunnel/Tailscale), y hoy la oficina confía en que solo se accede desde `localhost`. Si lo necesitas, lo recomendable es Tailscale (acceso privado entre tus dispositivos) más un login; además habría que permitir su dirección, porque el servidor rechaza todo lo que no llegue como `localhost`.
 
 ## Agente automático y pantalla completa
 

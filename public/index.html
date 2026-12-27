@@ -226,6 +226,9 @@
       <article class="card-sys wide" id="card-spaces" data-g="ajustes"><h2>Modos de la oficina</h2>
         <p class="hint">Cada modo tiene sus agentes, su escenario, su tablero y su bandeja. Apaga el que no uses: no se borra nada y al encenderlo vuelve todo como estaba. Siempre queda al menos uno encendido.</p>
         <div id="spaces-list" class="spaces-list"></div></article>
+      <article class="card-sys wide" id="card-telegram" data-g="ajustes"><h2>📱 Telegram: la oficina en tu celular</h2>
+        <p class="hint">Manda misiones, contesta a tus agentes, recibe sus archivos y cambia de modo desde el celular. El PC debe estar encendido con la oficina abierta. Editar proyectos y aplicar cambios pide <b>confirmar con un botón</b>; operar servidores y el control total solo se hacen desde aquí. Lo que escribas y lo que pidas ver pasa por los servidores de Telegram: no lo uses con información confidencial.</p>
+        <div id="telegram-box"></div></article>
       <article class="card-sys wide" id="card-vault" data-g="ajustes"><h2>🔑 Secretos</h2>
         <p class="hint">Tokens y contraseñas que los agentes pueden <b>usar sin verlos</b>: escriben <code>{{secreto:NOMBRE}}</code> en sus comandos y la oficina pone el valor al ejecutar (no queda en registros ni llega al modelo). Se guardan solo en este equipo (<code>.env</code>). Atajo: si en una respuesta escribes <code>NOMBRE_TOKEN=valor</code> (o PASSWORD, SECRET, API_KEY…), se guarda aquí solo.</p>
         <form id="vault-form" class="vault-form" autocomplete="off">

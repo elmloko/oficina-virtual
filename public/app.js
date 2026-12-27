@@ -1491,6 +1491,7 @@ function auditInfo(a) {
     'queue.pause': ['Cola en pausa', 'sys'], 'queue.resume': ['Cola reanudada', 'sys'], 'queue.cancel_all': ['Se canceló todo', 'sys'],
     'settings.update': ['Ajustes guardados', 'sys'], 'engine.enabled': ['Motor encendido', 'sys'], 'engine.disabled': ['Motor apagado', 'sys'], 'engine.model': ['Modelo cambiado', 'sys'],
     'provider.enabled': ['Proveedor encendido', 'sys'], 'provider.disabled': ['Proveedor apagado', 'sys'], 'provider.key_set': ['Clave guardada', 'sys'], 'provider.key_removed': ['Clave quitada', 'sys'],
+    'telegram.token_set': ['Bot de Telegram conectado', 'sys'], 'telegram.token_removed': ['Bot de Telegram quitado', 'sys'], 'telegram.edit_on': ['Edición desde el celular encendida', 'sys'], 'telegram.edit_off': ['Edición desde el celular apagada', 'sys'], 'telegram.paired': ['Celular vinculado', 'sys'], 'telegram.unpaired': ['Celular desvinculado', 'sys'],
   };
   const o = OTHER[a.action];
   if (o) return { label: o[0], cat: o[1], detail: a.action === 'settings.update' ? 'límites y topes' : detail };
@@ -2108,6 +2109,74 @@ function setupVault() {
     refreshVault();
   });
   refreshVault();
+  refreshTelegram().catch(() => {});
+}
+
+// ---------- Telegram: conectar el bot y vincular el celular ----------
+let tgTimer = null;
+async function refreshTelegram(status) {
+  const box = $('#telegram-box');
+  let s = status;
+  if (!s) {
+    try { s = await api('/api/telegram'); } catch (e) {
+      return box.replaceChildren(el('p', { className: 'hint', textContent: e.status === 404 ? 'El servidor en marcha es anterior a esta función: reinicia la oficina (pestaña Resumen → Reiniciar).' : 'No se pudo leer el estado de Telegram.' }));
+    }
+  }
+  clearTimeout(tgTimer);
+  if (s.pairing) tgTimer = setTimeout(() => refreshTelegram().catch(() => {}), Math.max(1000, new Date(s.pairing.expires_at) - Date.now() + 500)); // el código caducado desaparece solo
+  if (!s.configured && box.querySelector('input')?.value) return; // no borrar el token a medio pegar
+  box.replaceChildren(...(s.configured ? telegramOn(s) : telegramOff()));
+}
+const extLink = (href, text) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', textContent: text });
+
+function telegramOff() {
+  const input = el('input', { type: 'password', placeholder: 'Pega aquí el token de @BotFather', autocomplete: 'new-password', required: true });
+  input.setAttribute('aria-label', 'Token del bot de Telegram');
+  const save = el('button', { className: 'primary', textContent: 'Conectar' });
+  const form = el('form', { className: 'tg-form', autocomplete: 'off' }, input, save);
+  form.onsubmit = guard(async (e) => {
+    e.preventDefault();
+    save.disabled = true; save.textContent = 'Comprobando…';
+    try {
+      const s = await apiPut('/api/telegram/token', { token: input.value });
+      input.value = '';
+      toast(`Bot @${s.username} conectado`, false);
+      await refreshTelegram(s);
+    } finally { save.disabled = false; save.textContent = 'Conectar'; }
+  });
+  return [el('ol', { className: 'tg-steps' },
+    el('li', {}, 'En Telegram abre ', extLink('https://t.me/BotFather', '@BotFather'), ' y envía ', el('code', { textContent: '/newbot' }), '.'),
+    el('li', { textContent: 'Ponle un nombre y un usuario que termine en «bot». Te dará un token.' }),
+    el('li', { textContent: 'Copia el token y pégalo aquí. Se guarda solo en este equipo (.env) y no se vuelve a mostrar.' })), form];
+}
+
+function telegramOn(s) {
+  const act = (text, fn, cls = '') => el('button', { type: 'button', textContent: text, className: cls, onclick: guard(fn) });
+  const head = el('div', { className: `space-row${s.ok ? ' active' : ''}` }, el('span', { className: 'sp-icon', textContent: '🤖' }),
+    el('div', { className: 'sp-info' }, el('b', { textContent: s.username ? `@${s.username}` : 'Tu bot' }),
+      el('span', { className: 'muted', textContent: s.ok ? 'Conectado con Telegram' : s.ok === false ? `Sin conexión, reintentando: ${s.error}` : 'Conectando…' })),
+    act('Vincular celular', async () => refreshTelegram(await post('/api/telegram/pair')), 'primary'),
+    act('Quitar bot', async () => {
+      if (!(await confirmDialog('Quitar el bot', 'Se borrará el token de este equipo y se desvincularán tus celulares. El bot seguirá existiendo en Telegram hasta que lo borres en @BotFather.'))) return;
+      await refreshTelegram(await api('/api/telegram/token', { method: 'DELETE' }));
+      toast('Bot de Telegram quitado', false);
+    }));
+  const pair = s.pairing ? [el('div', { className: 'tg-pair' },
+    el('p', {}, 'En tu celular, abre ', s.pairing.link ? extLink(s.pairing.link, `@${s.username}`) : 'tu bot', ' en Telegram, pulsa «Iniciar» y envíale este código:'),
+    el('div', { className: 'tg-code', textContent: s.pairing.code }),
+    el('p', { className: 'hint', textContent: `Sirve una sola vez, hasta las ${new Date(s.pairing.expires_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}. No lo compartas: quien lo envíe podrá mandar misiones.` }))] : [];
+  const editSw = switchBtn(s.edit, s.edit ? 'Apagar la edición desde el celular' : 'Encender la edición desde el celular', async () => refreshTelegram(await apiPut('/api/telegram/edit', { enabled: !s.edit })));
+  editSw.setAttribute('aria-label', 'Editar y aplicar desde el celular');
+  const editRow = el('div', { className: 'space-row' }, el('span', { className: 'sp-icon', textContent: '✏️' }),
+    el('div', { className: 'sp-info' }, el('b', { textContent: 'Editar y aplicar desde el celular' }),
+      el('span', { className: 'muted', textContent: s.edit ? 'Permitido, siempre con confirmación. Quien use tu celular desbloqueado podría cambiar tus proyectos.' : 'Apagado: desde el celular solo se crean misiones de solo lectura.' })), editSw);
+  const chats = s.chats.length ? s.chats.map((c) => el('div', { className: 'space-row' }, el('span', { className: 'sp-icon', textContent: '📱' }),
+    el('div', { className: 'sp-info' }, el('b', { textContent: c.name }), el('span', { className: 'muted', textContent: c.fixed ? 'Autorizado en .env (TELEGRAM_ALLOWED_CHATS)' : `Vinculado el ${new Date(c.at).toLocaleDateString('es')}` })),
+    ...(c.fixed ? [] : [act('Desvincular', async () => {
+      if (!(await confirmDialog('Desvincular celular', `${c.name} ya no podrá mandar misiones ni recibirá avisos.`))) return;
+      await refreshTelegram(await api(`/api/telegram/chats/${c.id}`, { method: 'DELETE' }));
+    })]))) : s.pairing ? [] : [el('p', { className: 'hint', textContent: 'Falta un paso: pulsa «Vincular celular». Hasta entonces el bot no le responde a nadie.' })];
+  return [el('div', { className: 'spaces-list' }, head, ...pair, ...chats, editRow)];
 }
 
 // ---------- importar / exportar agentes (sin repetir) ----------
@@ -2572,6 +2641,8 @@ function connect() {
       filesChanged();
     } else if (m.type === 'trash') {
       refreshTrash();
+    } else if (m.type === 'telegram') {
+      refreshTelegram().catch(() => {});
     } else if (m.type === 'vault') {
       refreshVault();
     } else if (m.type === 'agents-changed') {

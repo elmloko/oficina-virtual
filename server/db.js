@@ -373,6 +373,14 @@ export function openDb(file = config.dbFile) {
       try { const v = JSON.parse(q.getSetting.get('agent_spaces')?.value ?? '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
     },
     setAgentSpace(name, space) { q.setSetting.run('agent_spaces', JSON.stringify({ ...this.agentSpaces(), [name]: space })); },
+    /** Celulares vinculados al bot de Telegram: [{ id, name, at }]. */
+    telegramChats() {
+      try { const v = JSON.parse(q.getSetting.get('telegram_chats')?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+    },
+    setTelegramChats(chats) { q.setSetting.run('telegram_chats', JSON.stringify(chats)); },
+    /** ¿Se puede editar y aplicar cambios desde Telegram? Encendido salvo que lo apagues. */
+    telegramEdit: () => q.getSetting.get('telegram_edit')?.value !== '0',
+    setTelegramEdit(on) { q.setSetting.run('telegram_edit', on ? '1' : '0'); },
     /** Agentes de marketing ya creados alguna vez: si borras uno, no vuelve a aparecer solo. */
     installedAgents() {
       try { const v = JSON.parse(q.getSetting.get('space_agents_installed')?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }

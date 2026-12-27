@@ -34,7 +34,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 /** Días que una misión borrada se guarda en la papelera antes de borrarse del todo (TRASH_DAYS, 30 por defecto). */
 export const TRASH_DAYS = Math.max(1, Number(process.env.TRASH_DAYS) || 30);
-import { telegramFromEnv } from './telegram.js';
+import { createTelegram } from './telegram.js';
 import { createDispatcher, askClaude } from './dispatcher.js';
 import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
@@ -119,7 +119,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl() } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -197,7 +197,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     const model = db.engineModels()[engine];
     if (engine === 'claude') {
       const env = { ...process.env };
-      for (const k of Object.keys(env)) if (secretEnvNames().includes(k) || /^(SERVER_PASS_|VAULT_)/.test(k)) delete env[k];
+      for (const k of Object.keys(env)) if (secretEnvNames().includes(k) || /^(SERVER_PASS_|VAULT_|TELEGRAM_)/.test(k)) delete env[k];
       return askClaude(prompt, { spawnFn: runnerOpts.spawnFn, env, model: model || 'sonnet', timeoutMs: 6 * 60_000, args: ['--tools', '', '--strict-mcp-config', '--system-prompt', system] }); // sin herramientas: solo lee y escribe texto
     }
     const p = providers[engine];
@@ -211,6 +211,20 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
   };
   const meetings = createMeetings({ audio: createAudioStore(meetingsDir), engines: noteEngines, askFor: askNotes ?? askForNotes, store: db.meetings, models: voiceModels, modelsDir: config.voiceModelsDir, broadcast, logger, workerFn: voiceWorkerFn });
   logger.subscribe((entry) => broadcast({ type: 'log', entry }));
+  // Bot de Telegram opcional: habla con esta misma API por localhost, así reutiliza todas sus validaciones.
+  const localUrl = (path) => `http://127.0.0.1:${server.address().port}${path}`;
+  const telegram = createTelegram({
+    db, envFile, logger, fetchFn: telegramFetch, onChange: () => broadcast({ type: 'telegram' }),
+    api: async (method, path, body) => {
+      const res = await fetch(localUrl(path), { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    },
+    download: async (id) => {
+      const res = await fetch(localUrl(`/api/files/${id}?download=1`));
+      if (!res.ok) throw new Error(`archivo ${id}: ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
+  });
   const publicDir = resolve(config.root, 'public');
 
   const send = (res, code, body) => {
@@ -456,6 +470,31 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     if (method === 'POST' && url.pathname === '/api/spaces/agents') {
       const created = await installMarketing(true);
       return send(res, 200, { ...spacesInfo(), created });
+    }
+
+    // --- Telegram: conectar el bot y vincular celulares ---
+    if (method === 'GET' && url.pathname === '/api/telegram') return send(res, 200, telegram.status());
+    if (url.pathname === '/api/telegram/token' && ['PUT', 'DELETE'].includes(method)) {
+      try { if (method === 'PUT') await telegram.setToken((await readJson(req)).token); else telegram.removeToken(); } catch (e) { return send(res, 400, { error: e.message }); }
+      broadcast({ type: 'telegram' });
+      return send(res, 200, telegram.status());
+    }
+    if (method === 'PUT' && url.pathname === '/api/telegram/edit') {
+      const { enabled } = await readJson(req);
+      if (typeof enabled !== 'boolean') return send(res, 400, { error: 'Falta enabled (true/false)' });
+      db.setTelegramEdit(enabled);
+      db.audit(enabled ? 'telegram.edit_on' : 'telegram.edit_off', null, '');
+      broadcast({ type: 'telegram' });
+      return send(res, 200, telegram.status());
+    }
+    if (method === 'POST' && url.pathname === '/api/telegram/pair') {
+      try { telegram.newCode(); } catch (e) { return send(res, 409, { error: e.message }); }
+      return send(res, 200, telegram.status());
+    }
+    if ((r = m(/^\/api\/telegram\/chats\/(-?\d+)$/)) && method === 'DELETE') {
+      if (!telegram.unpair(r[1])) return send(res, 404, { error: 'Ese celular no está vinculado' });
+      broadcast({ type: 'telegram' });
+      return send(res, 200, telegram.status());
     }
 
     // --- archivos entregados por los agentes ---
@@ -1242,22 +1281,17 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     return runner.down();
   }
 
-  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, meetings };
+  return { server, db, runner, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, meetings, telegram };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { // vale en Windows y en Linux (Docker)
-  const { server, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
+  const { server, scheduler, logger, refreshDown, purgeOldTrash, syncMarketing, telegram } = createApp({ logger: createLogger({ echo: true }), officeCtl: officeCtlFromEnv() });
   server.listen(config.port, config.host, () => {
     scheduler.start();
     syncMarketing().catch((e) => logger.error(`No se pudieron crear los agentes de marketing: ${e.message}`));
     purgeOldTrash().catch((e) => logger.warn(`Papelera: ${e.message}`)); setInterval(() => purgeOldTrash().catch(() => {}), 6 * 3600_000).unref();
     refreshDown(); setInterval(refreshDown, 15_000).unref(); // monitor de servidores locales (solo en producción, no en tests)
-    // Bot de Telegram opcional: habla con esta misma API por localhost, así reutiliza todas sus validaciones.
-    const local = async (method, path, body) => {
-      const res = await fetch(`http://127.0.0.1:${config.port}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-      return { status: res.status, body: await res.json().catch(() => ({})) };
-    };
-    telegramFromEnv({ api: local, logger })?.start();
+    telegram.start(); // sin token no hace nada
     logger.info(`Servidor iniciado en http://${config.host}:${config.port}`);
     console.log(`Oficina virtual en http://${config.host}:${config.port}`);
     if (process.connected) process.send('ready'); // el lanzador sabe así que el arranque fue bien

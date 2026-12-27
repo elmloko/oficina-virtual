@@ -930,6 +930,15 @@ em.cat-task { color: var(--gold); border-color: var(--gold); } em.cat-sys { colo
 .space-row .sp-info { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; }
 .space-row .sp-info .muted { font-size: 12px; }
 
+/* ---------- Telegram ---------- */
+.tg-steps { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; }
+.tg-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.tg-form input { flex: 1 1 260px; }
+.tg-pair { padding: 10px 12px; border: 2px dashed var(--gold); text-align: center; }
+.tg-pair p { margin: 0; }
+.tg-code { margin: 8px 0; font: 700 32px/1.2 monospace; letter-spacing: 8px; color: var(--gold); user-select: all; }
+#card-telegram a { color: var(--gold); }
+
 /* ---------- archivos entregados: chat, paneles, biblioteca y visor ---------- */
 .files-panel { min-width: 0; }
 .file-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }

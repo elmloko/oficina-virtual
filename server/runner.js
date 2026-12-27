@@ -44,8 +44,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   const limitOf = (engine) => limits()[engine] ?? limits().api;
   const hasRoom = (engine) => (active[engine] ?? 0) < limitOf(engine);
   // El proceso `claude` no debe heredar claves de otros proveedores (ni activar facturación por API sin querer).
-  // Los procesos de los agentes no heredan claves de proveedores ni contraseñas de servidores.
-  const childEnv = () => { const env = { ...process.env }; for (const k of secretEnvNames()) delete env[k]; for (const k of Object.keys(env)) if (k.startsWith('SERVER_PASS_') || k.startsWith('VAULT_')) delete env[k]; return env; };
+  // Los procesos de los agentes no heredan claves de proveedores, contraseñas de servidores ni el token de Telegram.
+  const childEnv = () => { const env = { ...process.env }; for (const k of secretEnvNames()) delete env[k]; for (const k of Object.keys(env)) if (k.startsWith('SERVER_PASS_') || k.startsWith('VAULT_') || k.startsWith('TELEGRAM_')) delete env[k]; return env; };
   const waiting = []; // { id, engine, model }
   const procs = new Map(); // id -> { kill }
   const clearAllowAll = (id) => { const t = db.getTask(id); if (t?.allow_all) db.updateTask(id, { allow_all: 0 }); }; // «Permitir todo» vale solo mientras corre la misión
