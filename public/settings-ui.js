@@ -63,7 +63,7 @@ export function createSettingsUi(deps) {
     box.replaceChildren(el('div', { className: 'spaces-list' },
       row('💾', last ? `Última copia: ${when(last.at)}` : 'Todavía no hay copias', s.last_error ? `✖ La última falló: ${s.last_error}` : s.auto ? 'Una al día mientras la oficina esté abierta. Se conservan las 7 últimas automáticas.' : 'Solo se copia cuando pulsas «Copiar ahora». El interruptor activa una copia diaria.', now, toggle(s.auto, 'Copia automática diaria', async () => backups(await apiPut('/api/backups', { auto: !s.auto }))))),
     form,
-    ...(s.list.length ? [el('ul', { className: 'backup-list' }, ...s.list.map((b) => el('li', {}, el('span', {}, el('b', { textContent: when(b.at) }), el('span', { className: 'muted', textContent: ` · ${KIND[b.kind] ?? b.kind} · ${b.tasks} misiones · ${b.files} archivos · ${deps.fmtSize(b.bytes)}${b.keys ? ' · con claves' : ''}` })),
+    ...(s.list.length ? [el('ul', { className: 'backup-list' }, ...s.list.map((b) => el('li', {}, el('span', {}, el('b', { textContent: when(b.at) }), el('span', { className: 'muted', textContent: ` · ${KIND[b.kind] ?? b.kind} · ${b.tasks} misiones · ${b.files} archivos · ${deps.fmtSize(b.size)}${b.zipped ? ` en .zip (${deps.fmtSize(b.bytes)} sin comprimir)` : ''}${b.keys ? ' · con claves' : ''}` })),
       button('Restaurar', async () => {
         if (!(await confirmDialog('Restaurar esta copia', `La oficina volverá a como estaba el ${when(b.at)} y se reiniciará; las misiones en curso se cancelan. Antes se guarda una copia de lo que tienes ahora, por si quieres deshacerlo.`))) return;
         await post(`/api/backups/${b.id}/restore`, { confirm: true });

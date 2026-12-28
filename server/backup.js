@@ -1,12 +1,13 @@
 // Copias de seguridad de la oficina: base de datos, adjuntos, archivos entregados, reuniones, agentes y claves (.env).
-// Cada copia es una carpeta completa (oficina-AAAA-MM-DD_HHMMSS). Lo que no cambió desde la copia anterior se enlaza en vez de
-// duplicarse, si el disco lo permite. No incluye los modelos de voz (se descargan solos).
+// Cada copia es un .zip completo (oficina-AAAA-MM-DD_HHMMSS.zip). Las de versiones anteriores son carpetas y también se restauran.
+// No incluye los modelos de voz (se descargan solos).
 // El .env va tal cual, sin cifrar: quien pueda leer la carpeta de copias puede leer las claves.
 // Restaurar exige la base cerrada: se deja un encargo en data/ y se aplica al arrancar, tras guardar una copia del estado actual.
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, statSync } from 'node:fs';
-import { cp, copyFile, link, mkdir, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createZip, openZip } from './zip.js';
 
 const APP = 'oficina-virtual';
 const NAME_RE = /^oficina-\d{4}-\d{2}-\d{2}_\d{6}$/;
@@ -31,7 +32,6 @@ export function checkDb(file) {
   } finally { db.close(); }
 }
 
-/** Copia una carpeta archivo por archivo; los idénticos a los de `prev` se enlazan. Devuelve { files, bytes }. */
 /** Añade al .env actual las claves de la copia que falten; las que ya tienes no se tocan. Devuelve cuántas volvieron. */
 function restoreKeys(from, to, env) {
   if (!to || !existsSync(from)) return 0;
@@ -47,31 +47,39 @@ function restoreKeys(from, to, env) {
   return back.length;
 }
 
-async function copyTree(from, to, prev) {
+/** Mete una carpeta en el .zip, archivo por archivo. Devuelve { files, bytes }. */
+async function addTree(zip, from, name) {
   const out = { files: 0, bytes: 0 };
   let entries;
   try { entries = await readdir(from, { withFileTypes: true }); } catch { return out; } // la carpeta aún no existe
-  await mkdir(to, { recursive: true });
   for (const e of entries) {
-    const [src, dst, old] = [join(from, e.name), join(to, e.name), prev && join(prev, e.name)];
-    if (e.isDirectory()) { const r = await copyTree(src, dst, old); out.files += r.files; out.bytes += r.bytes; continue; }
+    const [src, dst] = [join(from, e.name), `${name}/${e.name}`];
+    if (e.isDirectory()) { const r = await addTree(zip, src, dst); out.files += r.files; out.bytes += r.bytes; continue; }
     if (!e.isFile()) continue;
-    let st;
-    try { st = await stat(src); } catch { continue; } // se borró mientras tanto
-    const same = old && await stat(old).then((o) => o.size === st.size && Math.abs(o.mtimeMs - st.mtimeMs) < 2000, () => false);
-    if (!(same && await link(old, dst).then(() => true, () => false))) { await copyFile(src, dst); await utimes(dst, st.atime, st.mtime); }
-    out.files++; out.bytes += st.size;
+    const bytes = await zip.addFile(dst, src);
+    if (bytes === null) continue; // se borró mientras tanto
+    out.files++; out.bytes += bytes;
   }
   return out;
 }
+
+async function withZip(file, fn) { const zip = await openZip(file); try { return await fn(zip); } finally { await zip.close(); } }
 
 /** Copias que hay en una carpeta, la más reciente primero. Solo cuenta las que hizo la oficina y terminaron bien. */
 export async function listBackups(dir) {
   let names;
   try { names = await readdir(dir); } catch { return []; }
   const out = [];
-  for (const id of names.filter((n) => NAME_RE.test(n))) {
-    try { const i = JSON.parse(readFileSync(join(dir, id, 'info.json'), 'utf8')); if (i.app === APP) out.push({ id, at: i.at, kind: i.kind, tasks: i.tasks, files: i.files, bytes: i.bytes, keys: i.keys === true }); } catch { /* incompleta o ajena: no se toca */ }
+  for (const name of names) {
+    const zipped = name.endsWith('.zip');
+    const id = zipped ? name.slice(0, -4) : name;
+    if (!NAME_RE.test(id)) continue;
+    const file = join(dir, name);
+    try {
+      const i = JSON.parse(zipped ? await withZip(file, (z) => z.read('info.json')) : readFileSync(join(file, 'info.json'), 'utf8'));
+      // size: lo que ocupa en el disco; bytes: lo que ocupa sin comprimir
+      if (i.app === APP) out.push({ id, file, zipped, at: i.at, kind: i.kind, tasks: i.tasks, files: i.files, bytes: i.bytes, size: zipped ? (await stat(file)).size : i.bytes, keys: i.keys === true });
+    } catch { /* incompleta o ajena: no se toca */ }
   }
   return out.sort((a, b) => b.id.localeCompare(a.id));
 }
@@ -80,26 +88,30 @@ export async function listBackups(dir) {
 export async function makeBackup({ dir, paths, kind = 'auto', now = new Date() }) {
   await mkdir(dir, { recursive: true });
   const id = `oficina-${stamp(now)}`;
-  const final = join(dir, id);
-  if (existsSync(final)) throw new Error('Ya se hizo una copia en este mismo segundo');
+  const final = join(dir, `${id}.zip`);
+  if (existsSync(final) || existsSync(join(dir, id))) throw new Error('Ya se hizo una copia en este mismo segundo');
   const tmp = join(dir, `.${id}.parcial`); // hasta que no está completa no cuenta como copia
-  const last = (await listBackups(dir))[0];
+  let zip;
   try {
     await mkdir(tmp);
     const src = new DatabaseSync(paths.dbFile, { readOnly: true });
     try { src.prepare('VACUUM INTO ?').run(join(tmp, 'oficina.db')); } finally { src.close(); } // foto coherente aunque la oficina esté trabajando
     const info = { app: APP, at: now.toISOString(), kind, tasks: checkDb(join(tmp, 'oficina.db')), files: 0, bytes: statSync(join(tmp, 'oficina.db')).size };
+    zip = await createZip(join(tmp, 'copia.zip'));
+    await zip.addFile('oficina.db', join(tmp, 'oficina.db'));
     for (const [name, from] of Object.entries(paths.dirs)) {
-      const r = await copyTree(from, join(tmp, name), last && join(dir, last.id, name));
+      const r = await addTree(zip, from, name);
       info.files += r.files; info.bytes += r.bytes;
     }
     info.keys = !!paths.envFile && existsSync(paths.envFile);
-    if (info.keys) await copyFile(paths.envFile, join(tmp, '.env'));
-    await writeFile(join(tmp, 'info.json'), JSON.stringify(info, null, 2));
-    await rename(tmp, final);
-    for (const old of (await listBackups(dir)).filter((b) => b.kind === kind).slice(KEEP[kind] ?? 5)) await rm(join(dir, old.id), { recursive: true, force: true });
+    if (info.keys) await zip.addFile('.env', paths.envFile);
+    await zip.addBuffer('info.json', Buffer.from(JSON.stringify(info, null, 2)), now);
+    await zip.finish(); await zip.close(); zip = null;
+    await rename(join(tmp, 'copia.zip'), final);
+    await rm(tmp, { recursive: true, force: true }).catch(() => {}); // la copia ya está completa
+    for (const old of (await listBackups(dir)).filter((b) => b.kind === kind).slice(KEEP[kind] ?? 5)) await rm(old.file, { recursive: true, force: true });
     return { id, ...info };
-  } catch (e) { await rm(tmp, { recursive: true, force: true }).catch(() => {}); throw e; }
+  } catch (e) { await zip?.close().catch(() => {}); await rm(tmp, { recursive: true, force: true }).catch(() => {}); throw e; }
 }
 
 const orderFile = (paths) => join(dirname(paths.dbFile), 'restaurar.json');
@@ -108,12 +120,18 @@ const orderFile = (paths) => join(dirname(paths.dbFile), 'restaurar.json');
 export async function applyRestore(paths, env = process.env) {
   const order = orderFile(paths);
   if (!existsSync(order)) return null;
+  const unpacked = `${paths.dbFile}.copia`; // aquí se descomprime la copia mientras se restaura
   let job;
   try {
     job = JSON.parse(readFileSync(order, 'utf8'));
     rmSync(order, { force: true }); // un solo intento: si falla, la oficina arranca con lo que tenía
     if (!NAME_RE.test(job.id)) throw new Error('encargo inválido');
-    const from = join(job.dir, job.id);
+    let from = join(job.dir, job.id);
+    if (existsSync(`${from}.zip`)) { // se descomprime y comprueba entera antes de tocar nada
+      await rm(unpacked, { recursive: true, force: true });
+      await withZip(`${from}.zip`, (z) => z.extractAll(unpacked));
+      from = unpacked;
+    }
     const next = `${paths.dbFile}.restaurar`;
     await copyFile(join(from, 'oficina.db'), next);
     checkDb(next);
@@ -139,7 +157,7 @@ export async function applyRestore(paths, env = process.env) {
   } catch (e) {
     rmSync(order, { force: true }); rmSync(`${paths.dbFile}.restaurar`, { force: true });
     return { ok: false, id: job?.id ?? null, error: e.message };
-  }
+  } finally { await rm(unpacked, { recursive: true, force: true }).catch(() => {}); }
 }
 
 /** Servicio: las copias que pidas y, solo si lo enciendes, una al día mientras la oficina esté abierta. */
@@ -184,8 +202,12 @@ export function createBackups({ db, paths, defaultDir, logger, onChange = () => 
   /** Deja encargada la restauración; se aplica en el siguiente arranque. */
   async function order(id) {
     const { dir } = settings();
-    if (!(await listBackups(dir)).some((b) => b.id === id)) throw new Error('Esa copia ya no existe');
-    checkDb(join(dir, id, 'oficina.db'));
+    const b = (await listBackups(dir)).find((x) => x.id === id);
+    if (!b) throw new Error('Esa copia ya no existe');
+    if (b.zipped) {
+      const probe = `${paths.dbFile}.revisar`;
+      try { await withZip(b.file, (z) => z.extract('oficina.db', probe)); checkDb(probe); } finally { await rm(probe, { force: true }); }
+    } else checkDb(join(b.file, 'oficina.db'));
     mkdirSync(dirname(orderFile(paths)), { recursive: true });
     writeFileSync(orderFile(paths), JSON.stringify({ dir, id }));
     db.audit('backup.restore', null, id);

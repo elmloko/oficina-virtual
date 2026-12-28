@@ -139,6 +139,7 @@ Los agentes de marketing pueden pedir fotos, ilustraciones y clips reales (Siste
 
 Se hacen cuando pulsas «Copiar ahora» (Sistema → Ajustes → **Copias de seguridad**). El interruptor de esa tarjeta, apagado de fábrica, activa además una al día mientras la oficina esté abierta. Se guardan en `D:\Respaldos\oficina-virtual` si existe el disco D:, o en `data/respaldos`; se cambia ahí mismo o con `BACKUP_DIR`.
 
+- Cada copia es un archivo `.zip` completo (`oficina-AAAA-MM-DD_HHMMSS.zip`) que se abre con cualquier programa. Las copias en carpeta de versiones anteriores se siguen listando y restaurando.
 - Incluye base de datos, adjuntos, archivos entregados, reuniones, agentes y el `.env` con tus claves y contraseñas, **sin cifrar**: no uses una carpeta compartida ni sincronizada con la nube. **No incluye** las copias de trabajo de git sin aplicar ni los modelos de voz.
 - Conserva 7 automáticas, 5 manuales y 3 previas a una restauración; las más viejas se borran solas.
 - «Restaurar» reinicia la oficina y antes guarda una copia de lo que tienes. No reemplaza los agentes que ya existen ni cambia los celulares vinculados. Del `.env` solo vuelven las claves que falten: las actuales, las rutas y los puertos no cambian.
