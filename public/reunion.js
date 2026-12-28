@@ -246,6 +246,7 @@ function renderBar() {
   if (!cur) return;
   if (document.activeElement !== $('#title')) $('#title').value = cur.title;
   if (document.activeElement !== $('#folder')) $('#folder').value = cur.folder;
+  if (document.activeElement !== $('#expected')) $('#expected').value = cur.expected ?? 0;
   $('#meta').textContent = metaOf(rec?.id === cur.id ? { ...cur, duration: null } : cur, new Set(cur.lines.map((l) => l.speaker)).size);
   const inUse = rec?.id === cur.id || importing?.id === cur.id;
   $('#rec').hidden = inUse; $('#rec').disabled = !!rec || !!importing || busy || !models?.ready;
@@ -436,6 +437,17 @@ $('#make').onsubmit = act(async (ev) => { ev.preventDefault(); await makeNotes()
 $('#engine').onchange = () => { store.set('engine', $('#engine').value); renderNotes(); renderChat(); };
 $('#kind').onchange = () => { store.set('kind', $('#kind').value); renderNotes(); };
 $('#todo-who').onchange = () => { store.set('who', $('#todo-who').value); renderHome(); };
+// Cuántas personas hablan: con el dato no se inventan voces de más.
+const howMany = () => [new Option('Personas: automático', 0), ...Array.from({ length: 12 }, (_, i) => new Option(plural(i + 1, 'persona', 'personas'), i + 1))];
+for (const id of ['#people-new', '#expected']) $(id).replaceChildren(...howMany());
+$('#people-new').value = store.get('people') ?? 0;
+$('#people-new').onchange = () => store.set('people', $('#people-new').value);
+$('#expected').onchange = act(async () => { cur = await api('PATCH', `/${cur.id}`, { expected: Number($('#expected').value) }); render(); });
+/** Aplica a una reunión recién creada lo elegido en el inicio. */
+async function withPeople(m) {
+  const expected = Number(store.get('people') ?? 0);
+  return expected ? api('PATCH', `/${m.id}`, { expected }) : m;
+}
 /** Casillas de ajuste repetidas en varias partes: cambian juntas. */
 function toggles(cls, key, after = () => {}) {
   const boxes = [...document.querySelectorAll(cls)];
@@ -739,7 +751,7 @@ const listen = act(async (fresh) => {
   try {
     if (store.get('pc')) pc = await capturePc(); // va antes: Chrome solo lo permite justo después del clic
     mic = await capture(!!pc); // primero el permiso: si se niega no queda una reunión vacía
-    if (fresh) { editing = hit = null; askAll = false; cur = await api('POST', '', {}); }
+    if (fresh) { editing = hit = null; askAll = false; cur = await withPeople(await api('POST', '', {})); }
     tab = 'lines';
     rec = { ...mic, id: cur.id, queue: [], offset: Math.round(cur.duration * RATE), paused: false, sending: null };
     const r = rec;
@@ -773,7 +785,7 @@ const importFile = act(async (file) => {
   try {
     const pcm = await decodeFile(file);
     if (job.stop) return;
-    const m = await api('POST', '', { title: file.name.replace(/\.[^.]+$/, '') });
+    const m = await withPeople(await api('POST', '', { title: file.name.replace(/\.[^.]+$/, '') }));
     job.id = m.id; job.pct = 0;
     editing = hit = null; askAll = false; cur = m; tab = 'lines'; render(true);
     try { await sendPcm(pcm, { send: (offset, part) => api('POST', `/${m.id}/audio?file=1&offset=${offset}`, part), stopped: () => job.stop, onProgress: (pct) => { job.pct = pct; renderBar(); } }); }

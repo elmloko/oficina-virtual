@@ -53,10 +53,16 @@ export function lineSource(marks, start, end) {
   return mic || pc ? (pc > mic ? 'pc' : 'mic') : '';
 }
 
-/** En vivo: hablante conocido más parecido, o el número siguiente si es una voz nueva. */
-export function assignLive(line, lines) {
+const SETTLED_SEC = 8; // con esta voz acumulada ya es una de las personas de la reunión, no un ruido
+
+/** En vivo: hablante conocido más parecido, o el número siguiente si es una voz nueva. `max` = personas que hay, si se sabe. */
+export function assignLive(line, lines, max = 0) {
   const from = sources(lines);
   const cents = new Map([...centroids(lines)].filter(([k]) => compatible(line.src, from.get(k))));
+  if (max) { // si ya están todas, la frase es de una de ellas (los restos sueltos no cuentan como persona)
+    const settled = new Map([...cents].filter(([k]) => speech(lines.filter((l) => l.speaker === k)) >= SETTLED_SEC));
+    if (settled.size >= max) return closest(line.emb, settled).best;
+  }
   const next = Math.max(0, ...lines.map((l) => l.speaker ?? 0)) + 1;
   if (!cents.size) return next;
   const { best, score } = closest(line.emb, cents);
@@ -107,9 +113,19 @@ export function regroup(lines, { count = null } = {}) {
   const near = new Array(n);
   const findNear = (a) => { let b = -1; let s = -Infinity; for (const j of alive) if (j !== a && sim[a][j] > s) { s = sim[a][j]; b = j; } near[a] = { b, s }; };
   for (const a of alive) findNear(a);
+  const secs = (g) => groups[g].reduce((t, i) => t + lines[i].end - lines[i].start, 0);
+  const least = Math.max(MIN_PERSON_SEC, Math.min(8, total * 0.015)); // en reuniones largas, unos pocos segundos sueltos no son otra persona
+  let pruned = false;
   while (alive.size > (count ?? 1)) {
     let a = -1; let s = -Infinity;
     for (const i of alive) if (near[i].s > s) { s = near[i].s; a = i; }
+    if (count != null && !pruned && s < GROUP_VOICE) {
+      // Con el número de personas dado: antes de forzar uniones se apartan los restos sueltos, que si no ocupan el puesto de alguien.
+      pruned = true;
+      const big = [...alive].filter((g) => secs(g) >= least);
+      if (big.length >= count) { for (const g of [...alive]) if (!big.includes(g)) alive.delete(g); for (const g of alive) findNear(g); }
+      continue;
+    }
     if (a < 0 || (count == null && s < GROUP_VOICE)) break; // el parecido medio entre grupos es algo menor que contra la huella media
     const { b } = near[a];
     const [na, nb] = [groups[a].length, groups[b].length];
@@ -120,10 +136,8 @@ export function regroup(lines, { count = null } = {}) {
   }
 
   // Los grupos minúsculos se reparten entre las demás voces (salvo que se haya pedido un número exacto de personas).
-  const secs = (g) => groups[g].reduce((t, i) => t + lines[i].end - lines[i].start, 0);
   const srcOf = (g) => groups[g].map((i) => lines[i].src).find(Boolean) ?? '';
   if (count == null) {
-    const least = Math.max(MIN_PERSON_SEC, Math.min(8, total * 0.015)); // en reuniones largas, unos pocos segundos sueltos no son otra persona
     const big = [...alive].filter((g) => secs(g) >= least);
     for (const g of alive) if (!big.includes(g) && big.some((b) => compatible(srcOf(g), srcOf(b)))) alive.delete(g);
   }

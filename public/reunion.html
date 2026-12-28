@@ -66,6 +66,7 @@
           <div>
             <h2>¿Qué reunión toca hoy?</h2>
             <p class="muted">Deja esta pestaña abierta y el micrófono cerca de quienes hablan. Avisa a los participantes de que se está grabando y transcribiendo.</p>
+            <label class="mt-check">¿Cuántas personas hablan? <select id="people-new"></select></label>
             <label class="mt-check"><input class="pc-toggle" type="checkbox"> Oír también la PC (Zoom, Meet, Teams, videos…)</label>
             <p id="pc-help" class="hint" hidden>Chrome te pedirá qué compartir: elige <b>Pantalla completa</b> y activa <b>Compartir también el audio del sistema</b>. Si la llamada está en una pestaña, puedes elegir solo esa pestaña. La imagen no se graba ni se guarda.</p>
             <label class="mt-check"><input class="tr-toggle" type="checkbox"> Traducir al español lo que se diga en otro idioma</label>
@@ -108,6 +109,7 @@
         </div>
         <div class="mt-meta">
           <span id="meta"></span>
+          <label>👥 <select id="expected" aria-label="Cuántas personas hablan"></select></label>
           <label>📁 <input id="folder" maxlength="60" list="folders" placeholder="Sin carpeta" aria-label="Carpeta"></label>
           <datalist id="folders"></datalist>
         </div>

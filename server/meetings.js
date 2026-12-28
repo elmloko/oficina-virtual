@@ -94,7 +94,7 @@ export function createMeetings({ store, models, modelsDir, audio: files, engines
     const known = store.lines(id);
     for (const raw of lines) {
       const l = { ...raw, src: lineSource(live.get(id)?.marks, raw.start, raw.end) };
-      const { emb, ...line } = store.addLine(id, { ...l, speaker: assignLive(l, known) });
+      const { emb, ...line } = store.addLine(id, { ...l, speaker: assignLive(l, known, store.get(id).expected) });
       known.push({ ...line, emb });
       broadcast({ type: 'meeting-line', id, line });
     }
@@ -193,7 +193,7 @@ export function createMeetings({ store, models, modelsDir, audio: files, engines
 
     /** Termina: transcribe lo que falte y repasa las voces con toda la reunión a la vista. */
     async stop(id, count = null) {
-      need(id);
+      count ??= need(id).expected || null; // las personas que se dijo que habría
       if (!flushing.has(id)) {
         const f = {}; f.promise = new Promise((ok) => { f.resolve = ok; });
         flushing.set(id, f);
@@ -224,6 +224,10 @@ export function createMeetings({ store, models, modelsDir, audio: files, engines
           const name = cleanText(v, 60);
           if (name) patch.names[k] = name; else delete patch.names[k];
         }
+      }
+      if ('expected' in body) {
+        if (!Number.isInteger(body.expected) || body.expected < 0 || body.expected > MAX_SPEAKERS) throw fail(400, `Indica entre 1 y ${MAX_SPEAKERS} personas, o 0 para detectarlas solo`);
+        patch.expected = body.expected;
       }
       if ('notes' in body) patch.notes = String(body.notes ?? '').slice(0, 50_000);
       if ('tareas' in body) {
@@ -337,7 +341,7 @@ export function meetingStore(db) {
     CREATE INDEX IF NOT EXISTS idx_meeting_lines ON meeting_lines(meeting_id, start);
   `);
   // Columnas añadidas después de la primera versión: apuntes propios, notas de la IA, tareas, carpeta; y de cada frase, su origen (mic | pc), idioma y traducción.
-  for (const [table, c, ddl] of [['meetings', 'notes', "TEXT NOT NULL DEFAULT ''"], ['meetings', 'digest', "TEXT NOT NULL DEFAULT 'null'"], ['meetings', 'tasks', "TEXT NOT NULL DEFAULT '[]'"], ['meetings', 'folder', "TEXT NOT NULL DEFAULT ''"], ['meeting_lines', 'src', "TEXT NOT NULL DEFAULT ''"],
+  for (const [table, c, ddl] of [['meetings', 'notes', "TEXT NOT NULL DEFAULT ''"], ['meetings', 'digest', "TEXT NOT NULL DEFAULT 'null'"], ['meetings', 'tasks', "TEXT NOT NULL DEFAULT '[]'"], ['meetings', 'folder', "TEXT NOT NULL DEFAULT ''"], ['meeting_lines', 'src', "TEXT NOT NULL DEFAULT ''"], ['meetings', 'expected', 'INTEGER NOT NULL DEFAULT 0'],
     ['meeting_lines', 'lang', "TEXT NOT NULL DEFAULT ''"], ['meeting_lines', 'tr', "TEXT NOT NULL DEFAULT ''"]]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${ddl}`);
   }
@@ -365,7 +369,7 @@ export function meetingStore(db) {
     get: (id) => row(q.get.get(id)),
     list: () => q.list.all().map(row),
     create: (title) => row(q.create.get(title)),
-    update: update('meetings', ['title', 'status', 'duration', 'names', 'notes', 'digest', 'tasks', 'folder']),
+    update: update('meetings', ['title', 'status', 'duration', 'names', 'notes', 'digest', 'tasks', 'folder', 'expected']),
     lines: (id) => q.lines.all(id).map((l) => ({ ...l, emb: vec(l.emb) })),
     textLines: (id) => q.textLines.all(id),
     chat: (scope) => q.chat.all(scope),

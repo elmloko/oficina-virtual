@@ -318,3 +318,13 @@ test('modelos: descarga con comprobación; una descarga dañada no se guarda', a
   const good = make(data); await good.download();
   assert.deepEqual([good.status().ready, good.status().error], [true, null]);
 });
+
+test('personas fijadas: en vivo no aparece una de más y los restos sueltos no cuentan', () => {
+  const settled = [line(0, voice(1, 0), { speaker: 1, end: 10 }), line(10, voice(0, 1), { speaker: 2, end: 20 })];
+  assert.equal(assignLive(line(20, voice(0, 0.2, 1)), settled), 3, 'sin el dato es una voz nueva');
+  assert.equal(assignLive(line(20, voice(0, 0.2, 1)), settled, 2), 2);
+  assert.equal(assignLive(line(20, voice(0, 0.2, 1)), settled, 3), 3);
+  const noisy = [...settled, line(20, voice(1, 0.1), { speaker: 1 }), line(22, voice(0, 0, 1), { speaker: 3, end: 23.5 })];
+  assert.equal(new Set(regroup(noisy, { count: 2 })).size, 2);
+  assert.equal(regroup(noisy, { count: 2 })[1], 2, 'el ruido no ocupa el puesto de la segunda persona');
+});
