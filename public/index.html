@@ -15,6 +15,7 @@
       <div class="hd-actions">
         <button id="approvals-btn" class="danger" hidden title="Un agente espera tu permiso para ejecutar algo en un servidor">⏸ permisos</button>
         <button id="meet-btn" title="Abre otra pestaña que escucha tu reunión y anota quién dice qué">🎙 Reunión</button>
+        <button id="routine-btn" title="Programa un trabajo que se repite solo">⏱ Nueva rutina</button>
         <button id="obj-btn">★ Nuevo objetivo</button>
         <button id="new-btn" class="primary">+ Nueva misión</button>
         <button id="fs-btn" type="button" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa (F11 o Esc para salir)">⛶</button>
@@ -397,19 +398,30 @@
     <form id="routine-form" method="dialog">
       <div class="modal-head"><h2 id="routine-title">Nueva rutina</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
       <div class="modal-body">
-        <label>Plantilla <select name="template"></select></label>
+        <label id="tpl-row">Empezar desde <select name="template"></select></label>
+        <label id="own-row">¿Qué hay que hacer? <small class="muted">(cuéntalo con tus palabras; el nombre y el agente se ponen solos)</small> <textarea name="description" rows="5" placeholder="Ej.: Revisa los cambios de la semana en bolipost y dime qué riesgos ves."></textarea></label>
         <p class="hint" id="tpl-desc"></p>
-        <label>Proyecto <select name="project"><option value="">(sin proyecto)</option></select></label>
-        <label>Hora (HH:MM) <input name="time" pattern="([01]\d|2[0-3]):[0-5]\d" placeholder="vacío = la de la plantilla" autocomplete="off"></label>
-        <fieldset>
-          <legend>Días (vacío = los de la plantilla)</legend>
-          <div id="days"></div>
+        <label id="routine-project">Proyecto <select name="project"><option value="">(sin proyecto)</option></select></label>
+        <fieldset id="when">
+          <legend>¿Cuándo?</legend>
+          <div class="grid2">
+            <label>Se repite <select name="freq">
+              <option value="daily">Todos los días</option>
+              <option value="week">De lunes a viernes</option>
+              <option value="days">Los días que elija</option>
+              <option value="interval">Cada cierto tiempo</option>
+            </select></label>
+            <label data-when="time">Hora <input name="time" type="time"></label>
+            <label data-when="interval">Cada <span class="every"><input name="every" type="number" min="1" step="1" aria-label="Cantidad"><select name="unit" aria-label="Unidad"><option value="h">horas</option><option value="min">minutos</option></select></span></label>
+          </div>
+          <div id="days" data-when="days" role="group" aria-label="Días"></div>
+          <p class="hint" id="when-text" aria-live="polite"></p>
         </fieldset>
         <p class="form-error error" role="alert"></p>
       </div>
       <div class="modal-foot">
         <button type="button" data-close>Cancelar</button>
-        <button type="submit" class="primary">Crear rutina</button>
+        <button type="submit" id="routine-go" class="primary">Crear rutina</button>
       </div>
     </form>
   </dialog>
@@ -423,6 +435,16 @@
       <p class="hint">Se ejecutará por SSH con tus llaves, tal cual está escrito arriba. Si no estás seguro, rechaza: el agente buscará otra alternativa.</p>
     </div>
     <div class="modal-foot"><button type="button" id="ap-no" class="danger">Rechazar</button><button type="button" id="ap-all" title="El agente deja de preguntarte en esta misión (también aprueba esto). Se apaga al terminar la misión.">🔓 Permitir todo en esta misión</button><button type="button" id="ap-ok" class="primary">Aprobar y ejecutar</button></div>
+  </dialog>
+
+  <dialog id="join-dialog" class="small" aria-labelledby="join-title">
+    <div class="modal-head"><h2 id="join-title">Unir videos</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
+    <div class="modal-body">
+      <p class="hint">Se unen en este orden en un MP4 nuevo, con el tamaño del primero. Los originales no cambian. Se hace en tu PC, sin costo.</p>
+      <ol id="join-list"></ol>
+      <p class="form-error error" role="alert"></p>
+    </div>
+    <div class="modal-foot"><button type="button" data-close>Cancelar</button><button type="button" id="join-go" class="primary">Unir</button></div>
   </dialog>
 
   <dialog id="confirm-dialog" class="small" aria-labelledby="confirm-title">
@@ -442,7 +464,7 @@
   <aside id="drawer" hidden aria-label="Detalle de misión">
     <div class="drawer-head">
       <h2 id="d-title"></h2>
-      <span class="d-head-btns"><button id="d-expand" type="button" aria-label="Ampliar a pantalla completa" title="Ampliar / reducir">⤢</button><button id="d-close" aria-label="Cerrar">✕</button></span>
+      <span class="d-head-btns"><button id="d-rename" type="button" aria-label="Cambiar el título" title="Cambiar el título">✎</button><button id="d-expand" type="button" aria-label="Ampliar a pantalla completa" title="Ampliar / reducir">⤢</button><button id="d-close" aria-label="Cerrar">✕</button></span>
     </div>
     <div class="d-body">
       <div class="d-left">

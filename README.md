@@ -9,7 +9,7 @@ Oficina 2D pixel-art (tema Star Wars, arte original) para asignar tareas a los a
 - **Oficina**: cada agente en su sala; trabajando / en cola / por revisar / falló. Clic = ver misión o asignarle una.
 - **Tablero**: kanban global (arrastra entre Hangar / Por revisar / Completadas).
 - **Objetivos**: el coordinador (Claude) divide un objetivo en pasos con dependencias; revisas el plan y lo lanzas.
-- **Rutinas**: plantillas programadas (siempre solo lectura), incluido el informe operativo sobre los Excel de `@Descargas`. Solo corren con el servidor encendido.
+- **Rutinas**: propias (escribes qué hay que hacer; el nombre y el agente se ponen solos) o desde plantillas. Aparte eliges cuándo: todos los días, de lunes a viernes, los días que marques o cada cierto tiempo, y se cambia después con «Horario»; siempre solo lectura, incluido el informe operativo sobre los Excel de `@Descargas`. Solo corren con el servidor encendido.
 - **Carpetas extra** (`EXTRA_ROOTS`): fuera de htdocs, siempre solo lectura, visibles como `@Nombre`.
 - **Uso**: misiones por agente y por día, auditoría. La interfaz ya no muestra dinero: con suscripción de Claude Code el «costo» era solo una cifra de referencia. Los topes de seguridad (diario y por tarea, en Sistema → Ajustes) siguen frenando por dentro.
 - **Sistema**: salud (servidor, Claude CLI, Ollama, carpetas), cola en vivo con pausa y cancelación total, actividad del día, fallos, próximas rutinas, registro en vivo, ajustes (presupuesto, timeout, concurrencia por motor) y administración de claves de proveedores (se guardan en `.env`, nunca se muestran).
@@ -120,7 +120,7 @@ Los agentes de marketing pueden pedir fotos, ilustraciones y clips reales (Siste
 
 - El agente escribe un bloque `<<<IMAGEN nombre.png 4:5 … IMAGEN>>>` o `<<<VIDEO nombre.mp4 9:16 8s … VIDEO>>>`; en el chat (y en Telegram) aparece un botón «Generar» con el precio aproximado. Nada se paga sin pulsarlo, salvo que enciendas «Imágenes sin preguntar». Los videos siempre se preguntan.
 - Tope diario propio (2 USD por defecto), aparte del tope de las misiones. Los precios mostrados son de referencia (diciembre de 2026); el gasto se anota con lo que informa OpenRouter.
-- Los videos son clips sueltos de 4 a 10 segundos: la oficina no los une. Si se reinicia a mitad de un video, lo retoma sin volver a pagarlo.
+- Los videos son clips de 4 a 10 segundos. Con dos o más en una misión aparece «🎬 Unir videos en uno»: eliges el orden y se crea `video-unido.mp4` en tu PC, sin costo. Usa ffmpeg (`FFMPEG_BIN`, el del PATH, el de winget o el que trae Hermes; si no hay, `winget install Gyan.FFmpeg`). En Docker no viene incluido. Si se reinicia a mitad de un video, lo retoma sin volver a pagarlo.
 - El agente nunca ve la clave. El prompt sí sale a OpenRouter y al proveedor del modelo.
 
 ## Copias de seguridad
@@ -147,6 +147,7 @@ No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigi
 
 ## Agente automático y pantalla completa
 
+- **Cambiar el título**: ✎ en el panel de la misión, también después de lanzarla (las instrucciones no cambian).
 - **Un solo texto**: en «Nueva misión» y «Nuevo objetivo» cuentas qué quieres lograr y el título se pone solo. Sale al instante de tu primera frase (en local); si además se consulta a Claude para elegir agente o para planificar el objetivo, se usa el nombre corto que él proponga, sin llamadas extra. Por la API, `title` sigue siendo válido y, si lo envías, se respeta.
 - **Nueva misión**: el agente por defecto es «🤖 Automático». Primero se decide en local por palabras clave y descripciones (instantáneo y gratis); si hay duda se consulta a Claude (modelo rápido, ~20-30 s, el botón muestra «Procesando…»); solo si ningún agente existente encaja se **crea uno nuevo** (archivo `.md` en la carpeta de agentes, nombre validado, **solo lectura** salvo que la misión edite, sin pisar agentes existentes). Si falla la consulta, se usa la mejor coincidencia local o el agente general `claude`. La decisión queda en el registro de la misión y en la auditoría. Si eliges tú un agente, se respeta. Desde Telegram: `/nueva auto [@proyecto]: título`.
 - **Pantalla**: la oficina se escala para que todo el mapa y sus ocho salas quepan en la ventana sin scroll (proporción ~2.2:1); el resto de pestañas se desplazan dentro de su propia área.
@@ -172,6 +173,8 @@ La pestaña **Sistema** se divide en cuatro secciones, cada una cabe en pantalla
 En **Sistema → Motores y modelos** (una tabla: motor · estado · modelo · acciones, en tres grupos: suscripción, en este equipo, internet) puedes apagar con el **interruptor** también **Claude Code** y **Ollama** (pide confirmación para Claude Code), y verás **LM Studio** (servidor local en `http://127.0.0.1:1234/v1`, sin clave; modelo con `LMSTUDIO_MODEL`, o redefínelo con `CUSTOM_LLM`). Un motor apagado desaparece del selector, el modo automático lo esquiva si el otro puede hacer el trabajo, y las misiones que lo exigen se rechazan con un aviso claro (ajuste `engines_off`). La **Cola en vivo** muestra Claude Code, Ollama y otros modelos con su ocupación y las misiones en curso/espera etiquetadas por motor.
 
 **Codex** (el CLI de OpenAI, `codex exec`) es otro motor con su ⏻, su medidor en la Cola en vivo y su cupo («Codex a la vez», 1 por defecto). Usa tu sesión de ChatGPT ya iniciada en esta PC, y sus permisos dependen del modo de la misión: solo lectura (`-s read-only`), editar solo la carpeta de trabajo (`workspace-write`) o control total, sin sandbox. Se elige a mano en «Motor → Codex» (el modo Auto no lo usa). Lo encuentra solo en `~/.codex/packages/app-server-daemon` o en el PATH; si no, define `CODEX_BIN` en `.env`.
+
+**Modelo de Codex no válido:** si el modelo que usaría Codex (el elegido aquí o el de `~/.codex/config.toml`) ya no está en el catálogo de tu cuenta, se avisa en esta tabla y en «Nueva misión» antes de lanzar.
 
 **La especialidad del agente vale con cualquier motor:** Claude Code carga el archivo del agente (`--agent`); a Codex, Ollama, LM Studio y los proveedores de internet la oficina les envía sus instrucciones (hasta 12 000 caracteres, 4000 en los modelos de este equipo). Con un proveedor de internet, ese texto sale de tu PC junto con la misión.
 

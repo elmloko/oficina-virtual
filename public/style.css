@@ -282,6 +282,14 @@ dialog fieldset { border: 2px solid var(--line); padding: 10px; margin: 0; min-w
 dialog .hint { margin: 0; line-height: 1.5; }
 #tpl-desc:empty { display: none; }
 #days { display: flex; gap: 6px; flex-wrap: wrap; }
+#routine-form [hidden] { display: none; }
+#when .every { display: flex; gap: 6px; }
+#when #days { margin-top: 8px; }
+#d-title input { width: 100%; font: inherit; }
+.drawer-head h2 { flex: 1 1 auto; min-width: 0; }
+#join-list { margin: 0; padding-left: 24px; display: grid; gap: 6px; }
+#join-list li > div { display: flex; align-items: center; gap: 6px; }
+#join-list span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 label.chk { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 4px 8px; border: 2px solid var(--line); cursor: pointer; text-transform: none; letter-spacing: 0; font-size: 12px; }
 label.chk:has(input:checked) { border-color: var(--gold); color: var(--gold); background: #ffd84a14; }
 label.chk input { width: auto; accent-color: var(--gold); margin: 0; }

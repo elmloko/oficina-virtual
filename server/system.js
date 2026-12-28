@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
-import { freemem, totalmem } from 'node:os';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { freemem, homedir, totalmem } from 'node:os';
+import { join } from 'node:path';
 import { nextRun } from './scheduler.js';
 import { knownProviders, secretEnvNames } from './providers.js';
 import { listProjects } from './registry.js';
@@ -35,6 +36,13 @@ export const CLAUDE_MODELS = [
 /** Modelos de chat de Ollama: sin los de embeddings (no conversan). */
 export const ollamaChatModels = (models = [], recommended = OLLAMA_MODELS.light) => chatModels(models).map((m) => ({ value: m.name, label: `${m.name} · ${(m.size / 1e9).toFixed(1)} GB`, recommended: m.name === recommended }));
 
+/** Modelo fijado en config.toml de Codex (solo la parte general). null si no hay o si usa un perfil u otro proveedor: ahí no se puede juzgar. */
+export function codexConfigModel(toml) {
+  const top = String(toml).split(/^\s*\[/m)[0];
+  if (/^\s*(?:profile|model_provider)\s*=/m.test(top)) return null;
+  return /^\s*model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1] ?? null;
+}
+
 /** Sondas del entorno con caché corta para que el panel pueda refrescarse cada pocos segundos. */
 export function createProbe({ config, fetchFn = fetch, exec = execFile } = {}) {
   const claude = cached(60_000, () => new Promise((resolve) => {
@@ -64,16 +72,25 @@ export function createProbe({ config, fetchFn = fetch, exec = execFile } = {}) {
   }));
 
   // Catálogo de modelos de Codex (el mismo que ve la app): solo los visibles en su lista.
-  const codexModels = cached(600_000, () => new Promise((resolve) => {
+  const codexCatalog = cached(600_000, () => new Promise((resolve) => {
     exec(config.codexBin, ['debug', 'models'], { timeout: 15000, windowsHide: true, maxBuffer: 20_000_000 }, (err, stdout) => {
       try {
         const list = JSON.parse(String(stdout)).models ?? [];
-        resolve(err ? [] : list.filter((m) => m.visibility === 'list').map((m) => ({ value: m.slug, label: m.display_name || m.slug })));
+        resolve(err ? [] : list);
       } catch { resolve([]); }
     });
   }));
 
-  return { claude, ollama, codex, codexModels };
+  const codexModels = async () => (await codexCatalog()).filter((m) => m.visibility === 'list').map((m) => ({ value: m.slug, label: m.display_name || m.slug }));
+  /** Modelo que usaría Codex y que tu cuenta ya no ofrece; null si está bien o no se puede saber. `chosen`: el elegido en la oficina. */
+  const codexBadModel = async (chosen) => {
+    const known = (await codexCatalog()).map((m) => m.slug);
+    let model = chosen;
+    if (!model) { try { model = codexConfigModel(readFileSync(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml'), 'utf8')); } catch { /* sin configuración: Codex elige uno válido */ } }
+    return model && known.length && !known.includes(model) ? model : null;
+  };
+
+  return { claude, ollama, codex, codexModels, codexBadModel };
 }
 
 const fileSize = (f) => { try { return statSync(f).size; } catch { return null; } };

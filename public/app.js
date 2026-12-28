@@ -1,3 +1,4 @@
+import { specOf, fieldsOf, describeSpec } from './when.js';
 import { setupSkins, paintUi } from './skin-picker.js';
 import { agentPortrait, initAgentPortraits } from './portraits.js';
 // UI sin build. Todo texto de usuario entra por textContent (nunca innerHTML).
@@ -496,6 +497,25 @@ async function openDrawer(id, from = null) {
   loadAtts(id);
 }
 
+/** Cambia el título en el propio encabezado: Enter guarda, Esc cancela. Es solo la etiqueta: las instrucciones no cambian. */
+function renameTask(id) {
+  const t = state.tasks.get(id);
+  if (!t || state.renaming === id) return;
+  state.renaming = id;
+  const input = el('input', { value: t.title, maxLength: 200, ariaLabel: 'Título' });
+  const close = () => { if (state.renaming !== id) return; state.renaming = null; if (state.open === id) $('#d-title').textContent = `#${id} ${state.tasks.get(id)?.title ?? ''}`; };
+  const save = guard(async () => {
+    const title = input.value.trim();
+    if (state.renaming !== id) return;
+    if (title && title !== t.title) { const u = await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }); state.tasks.set(id, { ...state.tasks.get(id), title: u.title, description: u.description }); toast('Título cambiado', false); }
+    close();
+  });
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  input.onblur = save;
+  $('#d-title').replaceChildren(input);
+  input.focus(); input.select();
+}
+
 /** Lo que pediste y su título. Sin descripción (misiones antiguas o de Telegram), el título es la instrucción. */
 function instructionBlocks(t) {
   const block = (label, text) => el('div', {}, el('h4', { textContent: label }), el('div', { className: 'it', textContent: text }));
@@ -519,7 +539,8 @@ function logLine(ev) { appendLine($('#d-log'), ev, state.tasks.get(state.open));
 function drawer(t) {
   if (!t) { $('#drawer').hidden = true; state.open = null; return; }
   $('#drawer').hidden = false;
-  $('#d-title').textContent = `#${t.id} ${t.title}`;
+  if (state.renaming !== t.id) { state.renaming = null; $('#d-title').textContent = `#${t.id} ${t.title}`; } // no quitarte el campo mientras escribes
+  $('#d-rename').onclick = () => renameTask(t.id);
   const deps = t.depends_on?.length ? ` · depende de ${t.depends_on.map((d) => '#' + d).join(', ')}` : '';
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
   $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
@@ -1138,7 +1159,7 @@ function fillSelects() {
   f.engine.replaceChildren(...shown.map(([v, t]) => el('option', { value: v, textContent: t })));
   f.engine.value = shown.some(([v]) => v === keep) ? keep : 'auto'; // si el elegido se apagó, vuelve a Auto
   $('#routine-form').project.replaceChildren(...projectOptions());
-  $('#routine-form').template.replaceChildren(...state.templates.map((t) => el('option', { value: t.id, textContent: `${t.name}${t.needsProject ? ' (requiere proyecto)' : ''}` })));
+  $('#routine-form').template.replaceChildren(el('option', { value: '', textContent: '✍ Cero (la escribo yo)' }), ...state.templates.map((t) => el('option', { value: t.id, textContent: `${t.name}${t.needsProject ? ' (requiere proyecto)' : ''}` })));
   const names = new Set(state.agents.map((a) => a.name));
   const reviewers = REVIEWERS.filter(([n]) => names.has(n));
   $('#review-set').hidden = !reviewers.length;
@@ -1203,7 +1224,7 @@ function wireDialog(dialogSel, formSel, submit) {
   return (setup) => { f.querySelector('.form-error').textContent = ''; setup?.(f); d.showModal(); };
 }
 
-let openTaskDialog, openObjDialog, openRoutineDialog;
+let openTaskDialog, openObjDialog, openRoutineDialog, editRoutine;
 const newFiles = [];
 
 function setupForms() {
@@ -1241,13 +1262,12 @@ function setupForms() {
   setupApprovals();
   setupDrawerSize();
   openRoutineDialog = wireDialog('#routine-dialog', '#routine-form', async (f) => {
-    const fd = new FormData(f);
-    const tpl = state.templates.find((t) => t.id === fd.get('template'));
-    const body = { template: tpl.id, project: fd.get('project') };
-    const time = (fd.get('time') || '').trim();
-    const days = fd.getAll('day').map(Number);
-    if (time || days.length) body.spec = { type: 'daily', time: time || tpl.spec.time, days: days.length ? days : tpl.spec.days };
-    await post('/api/schedules', body);
+    const { spec, error } = whenSpec(f);
+    if (error) throw new Error(error);
+    const editing = Number(f.dataset.edit) || null;
+    const body = f.template.value ? { template: f.template.value } : { description: f.description.value };
+    const s = editing ? await api(`/api/schedules/${editing}`, { method: 'PATCH', body: JSON.stringify({ spec }) }) : await post('/api/schedules', { ...body, project: f.project.value, spec });
+    toast(`${editing ? 'Horario guardado' : `Rutina creada para ${s.agent}`}: ${describeSpec(s.spec)}`, false);
     await refreshState();
   });
   const taskForm = $('#new-form');
@@ -1267,7 +1287,9 @@ function setupForms() {
     taskForm.model.placeholder = prov ? `por defecto: ${prov.model}` : '';
     if (pick) { const keep = taskForm.model_pick.value; taskForm.model_pick.replaceChildren(...modelOptions(pick, '')); taskForm.model_pick.value = [...taskForm.model_pick.options].some((o) => o.value === keep) ? keep : ''; }
     const hint = $('#engine-hint');
-    hint.hidden = !prov;
+    const bad = taskForm.engine.value === 'codex' && !taskForm.model_pick.value ? state.modelInfo?.codex_bad : null;
+    hint.hidden = !prov && !bad;
+    if (bad) { hint.textContent = `⚠ Codex usaría «${bad}», que tu cuenta ya no ofrece: la misión fallaría. Elige otro en «Modelo», aquí arriba.`; $('#new-adv').open = true; }
     if (prov) hint.textContent = prov.local
       ? `🖥 ${provName(prov)} corre en tu equipo: el texto de la misión no sale de aquí. No ve archivos del proyecto y no puede editarlos.`
       : `☁ El texto de la misión (título, descripción y resultados de pasos previos) se enviará a ${prov.name}. No ve archivos del proyecto y no puede editarlos.`;
@@ -1281,18 +1303,42 @@ function setupForms() {
   };
   taskForm.mode.onchange = () => { suggestEngine(); syncHint(); syncAdvSummary(); updateWho(); };
   taskForm.project.onchange = syncHint;
+  taskForm.model_pick.onchange = syncHint;
   taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
   taskForm.description.addEventListener('input', () => updateWho());
   taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
   const rf = $('#routine-form');
-  const syncTpl = () => {
-    const t = state.templates.find((x) => x.id === rf.template.value);
-    $('#tpl-desc').textContent = t ? `${t.agent} · ${describeSpec(t.spec)} — ${t.description}` : '';
-    if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
+  const syncWhen = () => {
+    const freq = rf.freq.value;
+    const show = { time: freq !== 'interval', interval: freq === 'interval', days: freq === 'days' };
+    for (const n of rf.querySelectorAll('[data-when]')) n.hidden = !show[n.dataset.when];
+    const { spec, error } = whenSpec(rf);
+    rf.querySelector('.form-error').textContent = '';
+    $('#when-text').textContent = error ?? `⏱ Se ejecutará ${describeSpec(spec)}, solo en lectura y con la oficina abierta.`;
   };
+  const fillWhen = (spec) => {
+    const w = fieldsOf(spec);
+    for (const k of ['freq', 'time', 'every', 'unit']) rf[k].value = w[k];
+    for (const c of rf.querySelectorAll('input[name=day]')) c.checked = w.days.includes(Number(c.value));
+    syncWhen();
+  };
+  const syncTpl = () => { // la plantilla pone su texto y propone su horario, que puedes cambiar
+    const s = state.schedules.find((x) => x.id === Number(rf.dataset.edit));
+    const t = s ? null : state.templates.find((x) => x.id === rf.template.value);
+    for (const sel of ['#tpl-row', '#routine-project']) $(sel).hidden = !!s;
+    $('#own-row').hidden = !!(s || t);
+    rf.description.required = !s && !t;
+    $('#routine-title').textContent = s ? 'Cambiar horario' : 'Nueva rutina';
+    $('#routine-go').textContent = s ? 'Guardar horario' : 'Crear rutina';
+    $('#tpl-desc').textContent = s ? s.name : t ? `${t.agent} — ${t.description}` : '';
+    if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
+    fillWhen((s ?? t)?.spec);
+  };
+  editRoutine = (id) => openRoutineDialog(() => { rf.dataset.edit = id; syncTpl(); });
   rf.template.onchange = syncTpl;
-  rf.addEventListener('reset', () => setTimeout(syncTpl));
+  $('#when').addEventListener('input', syncWhen);
+  $('#routine-dialog').addEventListener('close', () => { delete rf.dataset.edit; });
   // clic en el fondo cierra el modal (no el de confirmación, que exige elegir)
   for (const d of document.querySelectorAll('dialog:not(#confirm-dialog):not(#approval-dialog)')) {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
@@ -1313,7 +1359,7 @@ function setupForms() {
     fsBtn.setAttribute('aria-label', on ? 'Salir de pantalla completa' : 'Pantalla completa');
     fsBtn.title = on ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa (F11 o Esc para salir)';
   });
-  $('#new-routine').onclick = () => openRoutineDialog(syncTpl);
+  for (const b of ['#new-routine', '#routine-btn']) $(b).onclick = () => openRoutineDialog(syncTpl); // en Rutinas y en la cabecera
   setupSystem();
   $('#d-close').onclick = () => { state.open = null; $('#drawer').hidden = true; };
   $('#a-close').onclick = closeAgent;
@@ -1383,26 +1429,25 @@ function renderTrash() {
 }
 
 // ---------- rutinas ----------
-function describeSpec(s) {
-  if (s.type === 'interval') return `cada ${s.minutes} min`;
-  const days = s.days?.length ? s.days.map((d) => DAYS[d]).join(' ') : 'todos los días';
-  return `${days} a las ${s.time}`;
-}
+/** Lo elegido en «¿Cuándo?»: { spec } o { error }. */
+const whenSpec = (f) => specOf({ freq: f.freq.value, time: f.time.value, every: f.every.value, unit: f.unit.value, days: [...f.querySelectorAll('input[name=day]:checked')].map((x) => Number(x.value)) });
 
 function renderRoutines() {
   const box = $('#routines');
   box.replaceChildren();
-  if (!state.schedules.length) { box.append(el('p', { className: 'hint', textContent: 'Aún no hay rutinas. Crea una desde una plantilla.' })); return; }
+  if (!state.schedules.length) { box.append(el('p', { className: 'hint', textContent: 'Aún no hay rutinas. Escribe la tuya o crea una desde una plantilla.' })); return; }
   for (const s of state.schedules) {
     const row = el('div', { className: 'row' });
-    const info = el('div', {}, el('strong', { textContent: s.name }), el('div', { className: 'hint', textContent: `${s.agent} · ${s.project || 'sin proyecto'} · ${describeSpec(s.spec)} · última: ${new Date(s.last_run).toLocaleString()}` }));
+    const info = el('div', {}, el('strong', { textContent: s.name }), el('div', { className: 'hint', textContent: `${s.agent} · ${s.project || 'sin proyecto'} · ${describeSpec(s.spec)} · ${s.next_run ? `próxima: ${new Date(s.next_run).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'en pausa'}` }));
     const toggle = el('button', { textContent: s.enabled ? 'Pausar' : 'Activar' });
     toggle.onclick = guard(async () => { await api(`/api/schedules/${s.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !s.enabled }) }); await refreshState(); });
     const now = el('button', { textContent: 'Ejecutar ahora' });
     now.onclick = guard(async () => { await post(`/api/schedules/${s.id}/run`); toast('Rutina lanzada', false); });
     const del = el('button', { className: 'danger', textContent: 'Borrar' });
     del.onclick = guard(async () => { if (await confirmDialog('Borrar rutina', s.name)) { await api(`/api/schedules/${s.id}`, { method: 'DELETE' }); await refreshState(); } });
-    row.append(info, el('div', { className: 'btns' }, toggle, now, del));
+    const when = el('button', { textContent: 'Horario', title: 'Cambiar cuándo se ejecuta' });
+    when.onclick = () => editRoutine(s.id);
+    row.append(info, el('div', { className: 'btns' }, when, toggle, now, del));
     if (!s.enabled) row.classList.add('off');
     box.append(row);
   }
@@ -1484,7 +1529,7 @@ function auditInfo(a) {
   const detail = a.detail ?? '';
   const TASK = {
     create: 'Misión creada', run: 'Misión lanzada', reply: 'Respuesta enviada', cancel: 'Misión cancelada', delete: 'Misión borrada', apply: 'Cambios aplicados', discard: 'Cambios descartados',
-    move: `Movida a «${STATUS_ES[detail] ?? detail}»`, trash: 'Misión enviada a la papelera', restore: 'Misión restaurada', options: 'Opciones cambiadas',
+    rename: 'Título cambiado', move: `Movida a «${STATUS_ES[detail] ?? detail}»`, trash: 'Misión enviada a la papelera', restore: 'Misión restaurada', options: 'Opciones cambiadas',
   };
   if (head === 'task' && TASK[tail]) return { label: TASK[tail], cat: 'task', detail: tail === 'move' ? '' : detail };
   if (eng && tail === 'server.start') return { label: `${eng}: servidor encendido`, cat: 'sys', detail: detail === 'ok' ? '' : detail };
@@ -1494,7 +1539,7 @@ function auditInfo(a) {
   if (eng && tail === 'test') return { label: `${eng}: prueba`, cat: 'sys', detail };
   const OTHER = {
     'objective.create': ['Objetivo creado', 'task'], 'plan.created': ['Plan creado', 'task'], 'plan.launch': ['Plan lanzado', 'task'], 'review.chain': ['Revisión encadenada', 'task'], 'consult.create': ['Consulta entre agentes', 'task'],
-    'schedule.create': ['Rutina creada', 'task'], 'schedule.delete': ['Rutina borrada', 'task'], 'schedule.run': ['Rutina ejecutada', 'task'], 'attachment.add': ['Archivo adjuntado', 'task'], 'attachment.delete': ['Adjunto borrado', 'task'], 'agent.create': ['Agente creado', 'sys'],
+    'schedule.create': ['Rutina creada', 'task'], 'schedule.update': ['Horario de rutina cambiado', 'task'], 'schedule.delete': ['Rutina borrada', 'task'], 'schedule.run': ['Rutina ejecutada', 'task'], 'attachment.add': ['Archivo adjuntado', 'task'], 'attachment.delete': ['Adjunto borrado', 'task'], 'agent.create': ['Agente creado', 'sys'],
     'agent.export': ['Agentes exportados', 'sys'], 'agent.import': ['Agentes importados', 'sys'], 'super.create': ['Super agente creado', 'sys'], 'super.update': ['Super agente cambiado', 'sys'], 'super.delete': ['Super agente borrado', 'sys'],
     'file.delete': ['Archivo borrado', 'task'], 'trash.empty': ['Papelera vaciada', 'task'], 'trash.auto': ['Papelera: borrado automático', 'task'],
     'office.restart': ['Oficina reiniciada', 'sys'], 'office.stop': ['Oficina detenida', 'sys'], 'spaces.update': ['Modo de la oficina cambiado', 'sys'], 'orchestration.mode': ['Orquestación cambiada', 'sys'],
@@ -1504,7 +1549,7 @@ function auditInfo(a) {
     'queue.pause': ['Cola en pausa', 'sys'], 'queue.resume': ['Cola reanudada', 'sys'], 'queue.cancel_all': ['Se canceló todo', 'sys'],
     'settings.update': ['Ajustes guardados', 'sys'], 'engine.enabled': ['Motor encendido', 'sys'], 'engine.disabled': ['Motor apagado', 'sys'], 'engine.model': ['Modelo cambiado', 'sys'],
     'provider.enabled': ['Proveedor encendido', 'sys'], 'provider.disabled': ['Proveedor apagado', 'sys'], 'provider.key_set': ['Clave guardada', 'sys'], 'provider.key_removed': ['Clave quitada', 'sys'],
-    'backup.create': ['Copia de seguridad', 'sys'], 'backup.restore': ['Copia restaurada', 'sys'], 'backup.settings': ['Ajustes de copias', 'sys'], 'media.generate': ['Imagen o video generado', 'task'], 'media.settings': ['Ajustes de imágenes y videos', 'sys'],
+    'backup.create': ['Copia de seguridad', 'sys'], 'backup.restore': ['Copia restaurada', 'sys'], 'backup.settings': ['Ajustes de copias', 'sys'], 'video.join': ['Videos unidos', 'task'], 'media.generate': ['Imagen o video generado', 'task'], 'media.settings': ['Ajustes de imágenes y videos', 'sys'],
     'telegram.token_set': ['Bot de Telegram conectado', 'sys'], 'telegram.token_removed': ['Bot de Telegram quitado', 'sys'], 'telegram.edit_on': ['Edición desde el celular encendida', 'sys'], 'telegram.edit_off': ['Edición desde el celular apagada', 'sys'], 'telegram.paired': ['Celular vinculado', 'sys'], 'telegram.unpaired': ['Celular desvinculado', 'sys'],
   };
   const o = OTHER[a.action];
@@ -2061,7 +2106,7 @@ function enginesView(s) {
     head,
     group('Con tu suscripción', 'usan tu sesión iniciada en esta PC', `${nOn(s.claude.enabled && s.claude.ok, s.codex.enabled && s.codex.ok)}/2 activos`),
     localEngineItem('claude', 'Claude Code', s.claude, s.claude.ok ? `${s.claude.version} · edita archivos` : s.claude.error, 'Suscripción', 'k-sub'),
-    localEngineItem('codex', 'Codex', s.codex, s.codex.ok ? `${s.codex.version.replace(/^codex-cli\s*/, '')} · edita archivos` : s.codex.error, 'Suscripción', 'k-sub'),
+    localEngineItem('codex', 'Codex', s.codex, s.codex.ok ? `${s.codex.version.replace(/^codex-cli\s*/, '')} ${state.modelInfo?.codex_bad ? ` · ⚠ tu cuenta ya no ofrece «${state.modelInfo.codex_bad}»: elige otro modelo` : ' · edita archivos'}` : s.codex.error, 'Suscripción', 'k-sub'),
     group('En este equipo', 'gratis y privados', `${nOn(s.ollama.enabled && s.ollama.ok, ...local.map((p) => p.enabled && (p.name !== 'lmstudio' || lmStatus() === 'activo')))}/${1 + local.length} activos`),
     localEngineItem('ollama', 'Ollama', s.ollama, s.ollama.ok ? `${s.ollama.models.length} modelos instalados` : s.ollama.error, 'Local', 'k-local'),
     ...local.map(providerItem),

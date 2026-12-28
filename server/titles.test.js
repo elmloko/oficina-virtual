@@ -22,3 +22,4 @@ test('cleanTitle y planTitle: una línea, con tope, y nada si no es texto', () =
   assert.equal(planTitle('```json\n{"title":"Auditar guías","steps":[]}\n```'), 'Auditar guías');
   assert.equal(planTitle('{"steps":[]}'), ''); assert.equal(planTitle('sin json'), '');
 });
+test('titleFrom: «mira» solo es saludo si va con coma', () => { assert.equal(titleFrom('Mira si responde'), 'Mira si responde'); assert.equal(titleFrom('Mira, revisa el login'), 'Revisa el login'); });

@@ -2,7 +2,7 @@
 // Es local (instantáneo y sin gastar); si de todos modos se consulta a Claude, se usa el título que él proponga.
 export const TITLE_MAX = 80;
 
-const GREETING = /^(?:hola|buen[oa]s(?: d[ií]as| tardes| noches)?|por favor|porfa(?:vor)?|oye|mira)(?![\p{L}\p{N}])[\s,.:;!¡]*/iu;
+const GREETING = /^(?:hola|buen[oa]s(?: d[ií]as| tardes| noches)?|por favor|porfa(?:vor)?|oye|mira(?=,))(?![\p{L}\p{N}])[\s,.:;!¡]*/iu;
 // «Quiero revisar…» → «Revisar…». Con «que» no se toca: «Quiero que revises» quedaría mal cortado.
 const WISH = /^(?:(?:yo )?(?:quiero|quisiera|necesito|me gustar[ií]a)|(?:me )?(?:puedes|podr[ií]as))\s+(?=\p{L}+(?:ar|er|ir|ír)(?:me|nos|se)?(?:l[aeo]s?)?(?![\p{L}\p{N}]))/iu;
 

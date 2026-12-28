@@ -16,6 +16,11 @@ export const kindOf = (name) => KIND_BY_EXT.get(extOf(name)) ?? 'other';
 export const iconOf = (name) => KINDS.find(([k]) => k === kindOf(name))[1];
 export const baseName = (name) => String(name).split('/').pop();
 
+/** Clips de una misión en el orden en que se unirían: por nombre («toma 2» antes que «toma 10»), sin el video ya unido. */
+export const JOINED = 'video-unido.mp4';
+export const clipsOf = (files) => files.filter((f) => !f.media && /\.(mp4|mov|webm)$/i.test(f.name) && f.name !== JOINED)
+  .sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' }));
+
 /** Solo la última versión de cada archivo de cada misión (la lista viene de la más reciente a la más antigua). */
 export function latestFiles(list) {
   const seen = new Set();
@@ -112,8 +117,37 @@ export function createFilesUi(deps) {
   /** Bloque «Archivos» de una misión para los paneles: aparece solo si entregó algo. */
   function block(t) {
     const box = el('div', { className: 'files-block', hidden: true });
-    filesOf(t).then((all) => { const files = latestFiles(all); if (files.length) { box.hidden = false; box.replaceChildren(el('h3', { textContent: `Archivos entregados (${files.filter((f) => !f.media).length})` }), strip(files)); } });
+    filesOf(t).then((all) => { const files = latestFiles(all); if (files.length) { box.hidden = false; box.replaceChildren(el('h3', { textContent: `Archivos entregados (${files.filter((f) => !f.media).length})` }), strip(files));
+      const clips = clipsOf(files);
+      if (clips.length > 1) box.append(button(`🎬 Unir ${clips.length} videos en uno`, 'Elige el orden y crea un solo MP4', () => joinDialog(t, clips)));
+    } });
     return box;
+  }
+
+  /** Orden de los clips y unión. El servidor avisa por WebSocket cuando el archivo nuevo está listo. */
+  function joinDialog(t, clips) {
+    const d = $('#join-dialog'); const err = d.querySelector('.form-error'); const go = $('#join-go');
+    let list = [...clips];
+    const draw = () => {
+      const move = (i, to) => { list.splice(to, 0, ...list.splice(i, 1)); draw(); };
+      const small = (text, title, fn, disabled) => { const b = button(text, title, fn); b.disabled = disabled; b.setAttribute('aria-label', title); return b; };
+      $('#join-list').replaceChildren(...list.map((f, i) => el('li', {}, el('div', {}, el('span', { textContent: f.name }),
+        small('↑', `Subir ${f.name}`, () => move(i, i - 1), i === 0), small('↓', `Bajar ${f.name}`, () => move(i, i + 1), i === list.length - 1),
+        small('✕', `No incluir ${f.name}`, () => { list = list.filter((x) => x !== f); draw(); }, false)))));
+      go.disabled = list.length < 2;
+      go.textContent = `Unir ${list.length} videos`;
+    };
+    err.textContent = '';
+    for (const b of d.querySelectorAll('[data-close]')) b.onclick = () => d.close();
+    go.onclick = async () => {
+      err.textContent = ''; go.disabled = true; go.textContent = 'Uniendo…';
+      try {
+        const f = await api(`/api/tasks/${t.id}/join-videos`, { method: 'POST', body: JSON.stringify({ files: list.map((x) => x.id) }) });
+        d.close(); deps.toast('Videos unidos', false); view(f);
+      } catch (e) { err.textContent = e.message; draw(); }
+    };
+    draw();
+    d.showModal();
   }
 
   async function remove(f) {

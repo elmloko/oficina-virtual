@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { openDb } from './db.js';
 import { createRunner } from './runner.js';
-import { createScheduler, validateSpec } from './scheduler.js';
+import { createScheduler, nextRun, validateSpec } from './scheduler.js';
 import { TEMPLATES } from './templates.js';
 import { route } from './router.js';
 import { SPACES, agentSpaces, agentsIn } from '../public/spaces.js';
@@ -39,6 +39,7 @@ import { createMedia } from './media.js';
 import { createBackups, applyRestore } from './backup.js';
 import { createDispatcher, askClaude } from './dispatcher.js';
 import { titleFrom } from './titles.js';
+import { joinVideos, isVideo, MAX_CLIPS } from './video-join.js';
 import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
 import { createVoiceModels } from './voice-models.js';
@@ -122,7 +123,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch, mediaOpts = {}, backupPaths = { dbFile: config.dbFile, envFile, dirs: { adjuntos: attachmentsDir, entregas: deliverablesDir, reuniones: meetingsDir, agentes: config.agentsDir } }, backupDir = config.backupDir } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch, mediaOpts = {}, joinFn = (clips) => joinVideos(clips, { bin: config.ffmpegBin }), backupPaths = { dbFile: config.dbFile, envFile, dirs: { adjuntos: attachmentsDir, entregas: deliverablesDir, reuniones: meetingsDir, agentes: config.agentsDir } }, backupDir = config.backupDir } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -231,6 +232,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     },
   });
   const publicDir = resolve(config.root, 'public');
+  let joining = false; // unir videos usa mucha CPU: de uno en uno
 
   const send = (res, code, body) => {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -413,7 +415,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
         office: officeInfo(),
         tasks: db.listTasks(), agents: agentsWithSpaces(), spaces: spacesInfo(), projects: listProjects(), stats: runner.stats(),
         engines_off: db.disabledEngines(), servers: publicServers(),
-        settings: db.settings(), providers: publicProviders(providers), templates: TEMPLATES, schedules: db.schedules(), costs: costs(),
+        settings: db.settings(), providers: publicProviders(providers), templates: TEMPLATES, schedules: db.schedules().map((s) => ({ ...s, next_run: nextRun(s, now?.() ?? new Date())?.toISOString() ?? null })), costs: costs(),
         messages: db.messages(150),
       });
     }
@@ -543,6 +545,27 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       const own = task.kind === 'objective' ? db.children(task.id).map((c) => c.id) : [task.id]; // un objetivo muestra lo que entregaron sus pasos
       return send(res, 200, own.flatMap((id) => db.deliverables(id)).map(({ sha: _sha, ...f }) => f));
     }
+    // Une varios clips (en el orden pedido) en un MP4 nuevo; los originales no se tocan.
+    if ((r = m(/^\/api\/tasks\/(\d+)\/join-videos$/)) && method === 'POST') {
+      const task = db.getTask(Number(r[1]));
+      if (!task) return send(res, 404, { error: 'No existe' });
+      const ids = (await readJson(req)).files;
+      if (!Array.isArray(ids) || ids.length < 2 || ids.length > MAX_CLIPS || new Set(ids).size !== ids.length) return send(res, 400, { error: `Elige entre 2 y ${MAX_CLIPS} videos distintos` });
+      const own = new Set(task.kind === 'objective' ? db.children(task.id).map((c) => c.id) : [task.id]);
+      const clips = ids.map((id) => (Number.isInteger(id) ? db.getDeliverable(id) : null));
+      if (clips.some((f) => !f || !own.has(f.task_id) || !isVideo(f.name))) return send(res, 400, { error: 'Alguno de los archivos no es un video de esta misión' });
+      if (joining) return send(res, 409, { error: 'Ya se están uniendo otros videos: espera a que terminen' });
+      joining = true;
+      try {
+        const buf = await joinFn(clips.map((f) => ({ name: f.name, path: fileFor(deliverablesDir, f) })));
+        const owner = clips.at(-1);
+        const f = await runner.saveDeliverable(owner.task_id, 'video-unido.mp4', buf, owner.turn) ?? db.lastDeliverable(owner.task_id, 'video-unido.mp4');
+        db.audit('video.join', task.id, `${clips.length} clips`);
+        broadcast({ type: 'files', task_id: owner.task_id });
+        const { sha: _sha, ...out } = f;
+        return send(res, 201, out);
+      } catch (e) { logger.warn(`Unir videos (misión #${task.id}): ${e.message}`); return send(res, 409, { error: e.message }); } finally { joining = false; }
+    }
     if ((r = m(/^\/api\/files\/(\d+)$/))) {
       const f = db.getDeliverable(Number(r[1]));
       if (!f) return send(res, 404, { error: 'Ese archivo ya no existe' });
@@ -614,6 +637,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       return send(res, 200, {
         claude: CLAUDE_MODELS,
         codex: await (probe.codexModels?.() ?? Promise.resolve([])).catch(() => []),
+        codex_bad: await (probe.codexBadModel?.(db.engineModels().codex) ?? Promise.resolve(null)).catch(() => null), // modelo que tu cuenta ya no ofrece
         ollama: ol.ok ? ollamaChatModels(ol.models, ollamaDefault) : [],
         lmstudio: lm ?? [], lmstudio_up: lm !== null, ollama_up: !!ol.ok,
         engine_models: db.engineModels(), default_seen: db.defaultSeen(),
@@ -1102,7 +1126,10 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (method === 'PATCH') {
         const body = await readJson(req);
         // Una vez enviada, las instrucciones iniciales quedan fijas (las correcciones van en el chat); las opciones sí se pueden cambiar.
-        if (task.started_at && ['title', 'description'].some((k) => k in body)) return send(res, 400, { error: 'Las instrucciones iniciales no se cambian una vez enviada la misión: escribe la corrección en el chat de la misión.' });
+        // El título es solo una etiqueta y se puede cambiar siempre; si era lo único que había, pasa a ser las instrucciones para no perderlas.
+        const renamed = typeof body.title === 'string' && !('description' in body);
+        if (renamed) body.title = body.title.trim().slice(0, 200);
+        if (task.started_at && 'description' in body) return send(res, 400, { error: 'Las instrucciones iniciales no se cambian una vez enviada la misión: escribe la corrección en el chat de la misión.' });
         const opts = ['project', 'agent', 'engine', 'mode', 'model', 'review'].filter((k) => k in body);
         if (opts.length && ['queued', 'running'].includes(task.status)) return send(res, 409, { error: 'La misión está en curso: cancélala o espera a que termine para cambiar sus opciones.' });
         if ('project' in body && body.project !== task.project && task.change_state === 'pending') return send(res, 409, { error: 'Tiene cambios sin aplicar en su proyecto: aplícalos o descártalos antes de cambiar de proyecto.' });
@@ -1110,6 +1137,8 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
         if (error) return send(res, 400, { error });
         const patch = {};
         for (const k of ['title', 'description', 'project', 'agent', 'engine', 'mode', 'model']) if (k in body) patch[k] = value[k];
+        if (renamed && !task.description?.trim()) patch.description = task.title;
+        if (renamed && patch.title !== task.title) db.audit('task.rename', id, patch.title);
         if ('mode' in body) patch.recipe = value.recipe;
         const author = value.agent ?? task.agent;
         if ('review' in body || task.chain.includes(author)) { // revisores: nunca el propio autor
@@ -1271,7 +1300,23 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     // --- rutinas ---
     if (method === 'GET' && url.pathname === '/api/schedules') return send(res, 200, db.schedules());
     if (method === 'POST' && url.pathname === '/api/schedules') {
-      const { error, value } = scheduleFrom(await readJson(req));
+      let body = await readJson(req);
+      let choice = null;
+      if (!body.template && typeof body.description === 'string' && body.title === undefined) { // rutina propia: un solo texto; el nombre y el agente se ponen solos
+        const text = guardSecrets(body.description).text.trim();
+        if (!text) return send(res, 400, { error: 'Cuéntame qué quieres que haga' });
+        body = { ...body, description: text, title: titleFrom(text) };
+        body.name ??= body.title;
+        if (!body.agent || body.agent === 'auto') {
+          const probe = scheduleFrom({ ...body, agent: listAgents()[0]?.name });
+          if (probe.error) return send(res, 400, { error: probe.error }); // valida antes de consultar a Claude
+          const space = db.spaces().active;
+          try { choice = await dispatcher.choose({ title: body.title, description: text, project: body.project || null, mode: 'read', space }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
+          if (choice.created) { if (space !== 'sistemas') db.setAgentSpace(choice.created.name, space); db.audit('agent.create', null, `${choice.created.name}: ${choice.created.description}`); broadcast({ type: 'agents-changed' }); }
+          body = { ...body, agent: choice.agent, ...(choice.title ? { title: choice.title, name: choice.title } : {}) };
+        }
+      }
+      const { error, value } = scheduleFrom(body);
       if (error) return send(res, 400, { error });
       const s = db.createSchedule({ ...value, last_run: (now?.() ?? new Date()).toISOString() });
       db.audit('schedule.create', null, s.name);
@@ -1288,7 +1333,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
         const patch = {};
         if ('enabled' in body) patch.enabled = !!body.enabled;
         if ('name' in body) patch.name = String(body.name);
-        if ('spec' in body) { const err = validateSpec(body.spec); if (err) return send(res, 400, { error: err }); patch.spec = body.spec; }
+        if ('spec' in body) { const err = validateSpec(body.spec); if (err) return send(res, 400, { error: err }); patch.spec = body.spec; patch.last_run = (now?.() ?? new Date()).toISOString(); db.audit('schedule.update', null, s.name); } // desde ahora: que no se dispare al guardar por una hora que ya pasó
         return send(res, 200, db.updateSchedule(id, patch));
       }
     }

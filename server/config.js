@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,7 +45,19 @@ function findCodex() {
   return existsSync(desktop) ? desktop : 'codex';
 }
 
+/** ffmpeg (para unir videos): FFMPEG_BIN, el del PATH, el de winget o el que trae Hermes. null si no hay ninguno. */
+function findFfmpeg() {
+  if (process.env.FFMPEG_BIN) return process.env.FFMPEG_BIN;
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), join(local, 'Microsoft', 'WinGet', 'Links')];
+  const tools = join(local, 'hermes', 'tools');
+  try { for (const d of readdirSync(tools).filter((x) => x.startsWith('ffmpeg-')).sort().reverse()) dirs.push(join(tools, d, 'bin')); } catch { /* sin Hermes */ }
+  return dirs.map((d) => join(d, exe)).find((p) => existsSync(p)) ?? null;
+}
+
 export const config = {
+  get ffmpegBin() { return findFfmpeg(); }, // en cada uso: puedes instalarlo con la oficina abierta
   // Se busca en cada uso: la app de Codex se actualiza sola y cambia la carpeta de la versión.
   get codexBin() { return findCodex(); },
   get lmsBin() { return localBin('LMS_BIN', join(homedir(), '.lmstudio', 'bin', 'lms.exe'), 'lms'); },

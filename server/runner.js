@@ -482,7 +482,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
     if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
     const title = planTitle(text);
-    if (title && task.title === titleFrom(task.description)) { db.updateTask(task.id, { title }); emit(task.id); } // solo si el título era automático
+    if (title && db.getTask(task.id)?.title === titleFrom(task.description)) { db.updateTask(task.id, { title }); emit(task.id); } // solo si el título era automático
     const ids = [];
     for (const [i, s] of steps.entries()) {
       const orchStep = orch.mode === 'synced' && steps.length > 1 && i === steps.length - 1 ? FINAL_STEP : null;
@@ -579,6 +579,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
         ? `--- Carpeta de trabajo ---\nEstás dentro de una carpeta nueva creada para este tema (${dir}). Guarda ahí todos los archivos que se te pidan (informes, documentos, tablas…) con nombres claros en español y no salgas de esa carpeta.`
         : '--- Modo solo lectura ---\nNo puedes guardar archivos: entrega el contenido completo en tu respuesta.');
     }
+    if (task.schedule_id) parts.push('Esta misión es una ejecución de una rutina que la oficina ya tiene programada: haz el trabajo ahora, una sola vez, y no programes nada.');
     if (task.mode === 'infra' || isServerRef(task.project)) parts.push(infraPrompt(task));
     if (task.mode === 'full') parts.push(fullPrompt(task));
     const howTo = task.kind !== 'objective' ? modePrompt(task.recipe || task.mode) : null; // qué entregar según el modo (cualquier motor)
@@ -720,6 +721,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       child.on('close', (code) => {
         if (buf) onLine(buf);
         if (!failure && messages.length) resolve({ result: messages[messages.length - 1], cost: 0 });
+        else if (/model is not supported|model.{0,80}(?:does not exist|not found)/i.test(failure)) reject(new Error(`Tu cuenta de Codex no ofrece el modelo «${model || 'de tu configuración'}»: elige otro en Sistema → Motores y modelos → Codex, o en las opciones de esta misión. (${failure.slice(0, 200)})`));
         else reject(new Error(failure || stderr.trim().slice(-300) || `codex terminó con código ${code}`));
       });
       buildPrompt(task).then((p) => child.stdin.end(`${personaPrompt(task)}\n\n${p}`), (e) => { child.kill(); reject(e); });

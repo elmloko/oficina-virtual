@@ -330,7 +330,14 @@ test('opciones de una misión ya enviada: se cambian todas menos las instruccion
   // Enviada: las instrucciones quedan fijas…
   const locked = await call('PATCH', `/api/tasks/${t.id}`, { description: 'otra cosa' });
   assert.equal(locked.status, 400); assert.match(locked.body.error, /instrucciones iniciales/);
-  assert.equal((await call('PATCH', `/api/tasks/${t.id}`, { title: 'otro título' })).status, 400);
+  assert.equal((await call('PATCH', `/api/tasks/${t.id}`, { title: 'x', description: 'y' })).status, 400);
+  // …el título es solo la etiqueta: se cambia siempre y no toca las instrucciones
+  const named = await call('PATCH', `/api/tasks/${t.id}`, { title: '  otro título ' });
+  assert.deepEqual([named.status, named.body.title, named.body.description], [200, 'otro título', 'Mira el login y el registro']);
+  assert.equal((await call('PATCH', `/api/tasks/${t.id}`, { title: ' ' })).status, 400);
+  const solo = (await call('POST', '/api/tasks', { title: 'Revisa los logs', agent: 'backend' })).body; // sin descripción, el título ERA la instrucción
+  assert.deepEqual(((x) => [x.title, x.description])((await call('PATCH', `/api/tasks/${solo.id}`, { title: 'Logs' })).body), ['Logs', 'Revisa los logs']);
+  await call('DELETE', `/api/tasks/${solo.id}`);
   // …y las opciones sí: agente, modo (receta), motor, modelo, proyecto y revisión
   const ok = await call('PATCH', `/api/tasks/${t.id}`, { agent: 'tester', mode: 'fix', project: 'proj', engine: 'ollama', model: 'gemma3:4b', review: ['reviewer', 'security'] });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -437,6 +444,16 @@ test('API: ajustes y costos', async () => {
 test('API: rutinas desde plantilla, ejecutar ahora, pausar y borrar', async () => {
   assert.equal((await call('POST', '/api/schedules', { template: 'auditoria-seguridad' })).status, 400); // falta proyecto
   assert.equal((await call('POST', '/api/schedules', { template: 'nada' })).status, 400);
+  // Rutina propia: un solo texto; el nombre y el agente se ponen solos
+  const spec = { type: 'daily', time: '08:00', days: [1] };
+  assert.equal((await call('POST', '/api/schedules', { description: ' ', spec })).status, 400);
+  assert.equal((await call('POST', '/api/schedules', { description: 'Revisa', spec: { type: 'daily', time: '99:00' } })).status, 400);
+  const own = await call('POST', '/api/schedules', { description: 'Quiero revisar los logs. Dime los errores.', agent: 'backend', spec });
+  assert.deepEqual([own.status, own.body.name, own.body.agent, own.body.spec], [201, 'Revisar los logs', 'backend', spec]);
+  app.db.updateSchedule(own.body.id, { last_run: '2020-01-01T00:00:00.000Z' });
+  const later = await call('PATCH', `/api/schedules/${own.body.id}`, { spec: { type: 'daily', time: '00:00' } });
+  assert.deepEqual([later.body.spec.time, isDue(later.body)], ['00:00', false], 'cambiar a una hora que ya pasó hoy no la dispara');
+  await call('DELETE', `/api/schedules/${own.body.id}`);
   assert.equal((await call('POST', '/api/schedules', { template: 'auditoria-seguridad', project: '..' })).status, 400);
   assert.equal((await call('POST', '/api/schedules', { name: 'x', title: 'x', agent: 'backend', spec: { type: 'interval', minutes: 1 } })).status, 400);
 
