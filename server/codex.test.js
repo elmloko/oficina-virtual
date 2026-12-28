@@ -1,4 +1,4 @@
-// Motor Codex (codex exec): solo lectura, con su propio interruptor y cupo.
+// Motor Codex (codex exec): permisos según el modo, con su propio interruptor y cupo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { config } from './config.js';
-import { resolveProject, listAgents, listProjects, isDocsRoot, isServerRef } from './registry.js';
+import { resolveProject, listAgents, agentInstructions, listProjects, isDocsRoot, isServerRef } from './registry.js';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -30,6 +30,8 @@ import { parseConsults, stripConsults, protocolPrompt, alreadyConsultedPrompt, c
 
 const DONE_STATES = new Set(['review', 'done']);
 const RESULT_CONTEXT_LIMIT = 6000;
+const PERSONA_LIMIT = 12_000; // instrucciones del agente que se envían a los motores que no cargan su archivo
+const PERSONA_LIMIT_LOCAL = 4000; // los modelos de este equipo tienen poco contexto: que no desplace el encargo
 const CONVERSATION_TURNS = 12; // mensajes (agente + usuario) que se reenvían como contexto
 const REVIEW_PATCH_LIMIT = 20_000; // diff que se entrega a quien revisa una misión que editó archivos
 
@@ -37,7 +39,7 @@ const REVIEW_PATCH_LIMIT = 20_000; // diff que se entrega a quien revisa una mis
  * Cola con límite de concurrencia por motor, dependencias entre tareas, presupuesto y timeout.
  * emit(taskId, extra) avisa a la UI. spawnFn, fetchFn y registry son inyectables para pruebas.
  */
-export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot, deliverablesDir = null, media = null } = {}) {
+export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, registry = { listAgents, listProjects, agentInstructions }, providers = {}, logger = noopLogger, gitwork = gitworkDefault, attachmentsDir = config.attachmentsDir, docsRoot = config.docsRoot, deliverablesDir = null, media = null } = {}) {
   const active = { claude: 0, ollama: 0 };
   let paused = false;
   // Límites editables desde la web (se leen en cada ciclo); los proveedores en internet comparten `max_api`.
@@ -674,7 +676,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     });
   }
 
-  /** Codex CLI (`codex exec`) con tu sesión de ChatGPT: siempre en sandbox de solo lectura; editar archivos lo hace Claude Code. */
+  /** Codex CLI (`codex exec`) con tu sesión de ChatGPT: lee, edita u opera según el modo de la misión (ver sandbox). */
   async function runCodex(task) {
     const { cwd } = await workdirFor(task); // en Documentos y solo lectura es una carpeta temporal, nunca todo Documentos
     const live = infraLive(task);
@@ -720,7 +722,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
         if (!failure && messages.length) resolve({ result: messages[messages.length - 1], cost: 0 });
         else reject(new Error(failure || stderr.trim().slice(-300) || `codex terminó con código ${code}`));
       });
-      buildPrompt(task).then((p) => child.stdin.end(p), (e) => { child.kill(); reject(e); });
+      buildPrompt(task).then((p) => child.stdin.end(`${personaPrompt(task)}\n\n${p}`), (e) => { child.kill(); reject(e); });
     });
   }
 
@@ -738,12 +740,22 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return fallback;
   }
 
+  /** Quién es el agente. Claude Code lo carga con --agent; a los demás motores se les escriben aquí sus instrucciones. */
+  function personaPrompt(task, local = false) {
+    const max = local ? PERSONA_LIMIT_LOCAL : PERSONA_LIMIT;
+    const body = registry.agentInstructions?.(task.agent) ?? '';
+    if (!body) return `Eres el agente "${task.agent}". Responde en español, conciso y directo.`;
+    if (body.length > max) log(task.id, 'info', `Las instrucciones de «${task.agent}» son largas: este motor recibe los primeros ${max} caracteres.`);
+    return [`Eres el agente "${task.agent}". Responde en español, conciso y directo. Trabaja según estas instrucciones de tu especialidad:`, body.slice(0, max),
+      'Si mencionan herramientas que aquí no tienes, no finjas haberlas usado: di qué faltó comprobar. Si chocan con las reglas de la misión, mandan las de la misión.'].join('\n\n');
+  }
+
   async function runOllama(task, routed) {
     const model = await ollamaModel(task.model || db.engineModels().ollama || routed, task.id); // misión > elección del motor > predeterminado
     patch(task.id, { used_model: model });
     const ctrl = new AbortController();
     procs.set(task.id, { kill: () => ctrl.abort() });
-    const sys = `Eres el agente "${task.agent}". Responde en español, conciso y directo.`;
+    const sys = personaPrompt(task, true);
     if (acts(task)) return runWithTools(task, sys, ctrl, (messages) => ollamaSend(model, messages, ctrl));
     const text = await ollamaSend(model, [{ role: 'system', content: sys }, { role: 'user', content: await buildPrompt(task) }], ctrl);
     log(task.id, 'text', text);
@@ -813,7 +825,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (!provider) throw new Error(`Proveedor "${engine}" no está activo (falta su clave en .env o está desactivado en Sistema)`);
     const ctrl = new AbortController();
     procs.set(task.id, { kill: () => ctrl.abort() });
-    const sys = `Eres el agente "${task.agent}". Responde en español, conciso y directo.`;
+    const sys = personaPrompt(task, provider.local || engine === 'lmstudio' || /^https?:\/\/(127\.0\.0\.1|localhost)/.test(provider.baseUrl ?? ''));
     let model = task.model || (engine === 'lmstudio' ? db.engineModels().lmstudio : '') || undefined; // sin elección: el modelo por defecto del proveedor
     if (engine === 'lmstudio') model = await lmstudioModel(model, provider, task.id);
     patch(task.id, { used_model: model || provider.model });

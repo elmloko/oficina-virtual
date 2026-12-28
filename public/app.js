@@ -1273,12 +1273,18 @@ function setupForms() {
       : `☁ El texto de la misión (título, descripción y resultados de pasos previos) se enviará a ${prov.name}. No ve archivos del proyecto y no puede editarlos.`;
   };
   state.syncHint = syncHint;
-  taskForm.mode.onchange = () => { syncHint(); updateWho(); };
+  // Imagen y video van con Claude Code (pide bien las piezas a la oficina); si eliges tú otro motor, se respeta.
+  const suggestEngine = () => {
+    const want = taskForm.mode.selectedOptions[0]?.dataset.engine;
+    if (want && taskForm.engine.value === 'auto' && [...taskForm.engine.options].some((o) => o.value === want)) { taskForm.engine.value = want; taskForm.dataset.engineAuto = want; }
+    else if (!want && taskForm.dataset.engineAuto) { if (taskForm.engine.value === taskForm.dataset.engineAuto) taskForm.engine.value = 'auto'; delete taskForm.dataset.engineAuto; }
+  };
+  taskForm.mode.onchange = () => { suggestEngine(); syncHint(); syncAdvSummary(); updateWho(); };
   taskForm.project.onchange = syncHint;
-  taskForm.engine.onchange = () => { syncHint(); syncAdvSummary(); };
+  taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
   taskForm.description.addEventListener('input', () => updateWho());
-  taskForm.addEventListener('reset', () => setTimeout(() => { syncHint(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
+  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
   const rf = $('#routine-form');
   const syncTpl = () => {
     const t = state.templates.find((x) => x.id === rf.template.value);

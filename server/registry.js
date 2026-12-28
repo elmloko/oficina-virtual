@@ -46,6 +46,17 @@ export function resolveProject(name, root = config.htdocs, extras = config.extra
   return existsSync(dir) && statSync(dir).isDirectory() ? dir : null;
 }
 
+/** Instrucciones de un agente (su archivo sin el encabezado ni comentarios); '' si no existe. */
+export function agentInstructions(name, dir = config.agentsDir) {
+  if (!existsSync(dir)) return '';
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.md'))) {
+    const text = readFileSync(join(dir, f), 'utf8');
+    const a = parseAgent(text, f);
+    if ((a.error ? f.slice(0, -3) : a.name) === name) return text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').replace(/<!--[\s\S]*?-->/g, '').trim();
+  }
+  return '';
+}
+
 export function listAgents(dir = config.agentsDir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => {
