@@ -522,7 +522,7 @@ function drawer(t) {
   $('#d-title').textContent = `#${t.id} ${t.title}`;
   const deps = t.depends_on?.length ? ` · depende de ${t.depends_on.map((d) => '#' + d).join(', ')}` : '';
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
-  $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
+  $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
   renderResult($('#d-result'), t.result);
   renderIfChanged($('#d-files'), [t.id, t.status, t.finished_at, filesRev], () => [filesUi.block(t)]);
   $('#d-instr').replaceChildren(...instructionBlocks(t));
@@ -1484,16 +1484,23 @@ function auditInfo(a) {
   const detail = a.detail ?? '';
   const TASK = {
     create: 'Misión creada', run: 'Misión lanzada', reply: 'Respuesta enviada', cancel: 'Misión cancelada', delete: 'Misión borrada', apply: 'Cambios aplicados', discard: 'Cambios descartados',
-    move: `Movida a «${STATUS_ES[detail] ?? detail}»`,
+    move: `Movida a «${STATUS_ES[detail] ?? detail}»`, trash: 'Misión enviada a la papelera', restore: 'Misión restaurada', options: 'Opciones cambiadas',
   };
   if (head === 'task' && TASK[tail]) return { label: TASK[tail], cat: 'task', detail: tail === 'move' ? '' : detail };
   if (eng && tail === 'server.start') return { label: `${eng}: servidor encendido`, cat: 'sys', detail: detail === 'ok' ? '' : detail };
   if (eng && tail === 'server.stop') return { label: `${eng}: servidor apagado`, cat: 'sys', detail: detail === 'ok' ? '' : detail };
+  if (eng && tail === 'benchmark.reset') return { label: `${eng}: medición desde cero`, cat: 'sys', detail };
   if (eng && tail === 'benchmark') return { label: `${eng}: medición de modelos`, cat: 'sys', detail };
   if (eng && tail === 'test') return { label: `${eng}: prueba`, cat: 'sys', detail };
   const OTHER = {
     'objective.create': ['Objetivo creado', 'task'], 'plan.created': ['Plan creado', 'task'], 'plan.launch': ['Plan lanzado', 'task'], 'review.chain': ['Revisión encadenada', 'task'], 'consult.create': ['Consulta entre agentes', 'task'],
     'schedule.create': ['Rutina creada', 'task'], 'schedule.delete': ['Rutina borrada', 'task'], 'schedule.run': ['Rutina ejecutada', 'task'], 'attachment.add': ['Archivo adjuntado', 'task'], 'attachment.delete': ['Adjunto borrado', 'task'], 'agent.create': ['Agente creado', 'sys'],
+    'agent.export': ['Agentes exportados', 'sys'], 'agent.import': ['Agentes importados', 'sys'], 'super.create': ['Super agente creado', 'sys'], 'super.update': ['Super agente cambiado', 'sys'], 'super.delete': ['Super agente borrado', 'sys'],
+    'file.delete': ['Archivo borrado', 'task'], 'trash.empty': ['Papelera vaciada', 'task'], 'trash.auto': ['Papelera: borrado automático', 'task'],
+    'office.restart': ['Oficina reiniciada', 'sys'], 'office.stop': ['Oficina detenida', 'sys'], 'spaces.update': ['Modo de la oficina cambiado', 'sys'], 'orchestration.mode': ['Orquestación cambiada', 'sys'],
+    'servers.update': ['Servidores guardados', 'sys'], 'servers.hostkey': ['Huella del servidor fijada', 'sys'], 'servers.password.set': ['Contraseña de servidor guardada', 'sys'], 'servers.password.remove': ['Contraseña de servidor quitada', 'sys'],
+    'vault.set': ['Secreto guardado', 'sys'], 'vault.view': ['Secreto consultado', 'sys'], 'vault.remove': ['Secreto borrado', 'sys'],
+    'infra.ask': ['Permiso pedido', 'task'], 'infra.approve': ['Permiso concedido', 'task'], 'infra.deny': ['Permiso denegado', 'task'], 'infra.exec': ['Comando en servidor', 'task'], 'infra.private': ['Salida mostrada solo a ti', 'task'], 'infra.allowall.on': ['«Permitir todo» encendido', 'task'], 'infra.allowall.off': ['«Permitir todo» apagado', 'task'],
     'queue.pause': ['Cola en pausa', 'sys'], 'queue.resume': ['Cola reanudada', 'sys'], 'queue.cancel_all': ['Se canceló todo', 'sys'],
     'settings.update': ['Ajustes guardados', 'sys'], 'engine.enabled': ['Motor encendido', 'sys'], 'engine.disabled': ['Motor apagado', 'sys'], 'engine.model': ['Modelo cambiado', 'sys'],
     'provider.enabled': ['Proveedor encendido', 'sys'], 'provider.disabled': ['Proveedor apagado', 'sys'], 'provider.key_set': ['Clave guardada', 'sys'], 'provider.key_removed': ['Clave quitada', 'sys'],
@@ -1581,8 +1588,8 @@ function renderSystem() {
   setChip('#chip-codex', !s.codex.enabled ? 'Codex desactivado' : s.codex.ok ? `Codex ${s.codex.version.replace(/^codex-cli\s*/, '')}` : 'Codex no disponible', s.codex.enabled && s.codex.ok ? 'ok' : 'warn');
   const lms = lmStatus();
   setChip('#chip-lmstudio', lms === 'activo' ? 'LM Studio activo' : lms === 'sin servidor' ? 'LM Studio sin servidor' : 'LM Studio desactivado', lms === 'activo' ? 'ok' : 'warn');
-  const on = s.providers.filter((p) => p.enabled).length;
-  setChip('#chip-apis', `${on} modelo(s) extra activos`, on ? 'ok' : 'warn');
+  const on = s.providers.filter((p) => p.enabled && p.needsKey).length; // LM Studio ya tiene su propio indicador
+  setChip('#chip-apis', on ? `Internet: ${on} ${on === 1 ? 'activo' : 'activos'}` : 'Internet apagado', on ? 'ok' : 'warn');
   $('#queue-toggle').textContent = s.queue.paused ? 'Reanudar cola' : 'Pausar cola';
   $('#queue-toggle').className = s.queue.paused ? 'primary' : '';
   $('#cancel-all').disabled = !(s.queue.running.length || s.queue.waiting.length); // nada que cancelar
@@ -1712,7 +1719,7 @@ function modelOptions(engine, current) {
     const known = !['ollama', 'lmstudio'].includes(engine) || !serversDown().has(engine) && list.length > 0;
     list.push({ value: current, label: known && ['ollama', 'lmstudio'].includes(engine) ? `⚠ ${current} · no está instalado` : current });
   }
-  const none = engine === 'lmstudio' ? ' (el que tengas cargado)' : ' (el de tu sesión)';
+  const none = { lmstudio: ' (el que tengas cargado)', ollama: ' (el mejor instalado)' }[engine] ?? ' (el de tu sesión)';
   return [el('option', { value: '', textContent: `Predeterminado${seen ? ` · ${engine === 'claude' ? 'hoy: ' : ''}${seen}` : none}` }), ...list.map((m) => el('option', { value: m.value, textContent: `${m.recommended ? '★ ' : ''}${m.label}${m.recommended ? ' · recomendado para el día a día' : ''}` }))];
 }
 
@@ -2052,10 +2059,10 @@ function enginesView(s) {
   const head = el('div', { className: 'eng-head' }, ...['Motor', 'Estado', 'Modelo que usa', 'Acciones'].map((t) => el('span', { textContent: t })));
   return [
     head,
-    group('Con tu suscripción', 'usan tu sesión iniciada en esta PC', `${nOn(s.claude.enabled, s.codex.enabled)}/2 activos`),
+    group('Con tu suscripción', 'usan tu sesión iniciada en esta PC', `${nOn(s.claude.enabled && s.claude.ok, s.codex.enabled && s.codex.ok)}/2 activos`),
     localEngineItem('claude', 'Claude Code', s.claude, s.claude.ok ? `${s.claude.version} · edita archivos` : s.claude.error, 'Suscripción', 'k-sub'),
-    localEngineItem('codex', 'Codex', s.codex, s.codex.ok ? `${s.codex.version.replace(/^codex-cli\s*/, '')} · solo lee` : s.codex.error, 'Suscripción', 'k-sub'),
-    group('En este equipo', 'gratis y privados; solo leen', `${nOn(s.ollama.enabled, ...local.map((p) => p.enabled))}/${1 + local.length} activos`),
+    localEngineItem('codex', 'Codex', s.codex, s.codex.ok ? `${s.codex.version.replace(/^codex-cli\s*/, '')} · edita archivos` : s.codex.error, 'Suscripción', 'k-sub'),
+    group('En este equipo', 'gratis y privados', `${nOn(s.ollama.enabled && s.ollama.ok, ...local.map((p) => p.enabled && (p.name !== 'lmstudio' || lmStatus() === 'activo')))}/${1 + local.length} activos`),
     localEngineItem('ollama', 'Ollama', s.ollama, s.ollama.ok ? `${s.ollama.models.length} modelos instalados` : s.ollama.error, 'Local', 'k-local'),
     ...local.map(providerItem),
     group('En internet', 'con tu clave; el texto de la misión sale de este equipo', `${keyed.filter((p) => p.enabled).length}/${net.length} activos`),
@@ -2380,6 +2387,7 @@ const SYS_TAB_KEY = 'oficina.systab';
 function setSysTab(tab) {
   const tabs = ['resumen', 'motores', 'ajustes', 'agentes', 'orquestacion', 'comunicaciones', 'registro'];
   if (!tabs.includes(tab)) tab = 'resumen';
+  if ($('#view-system').dataset.tab !== tab) $('#view-system').scrollTop = 0; // cada sección empieza desde arriba
   $('#view-system').dataset.tab = tab;
   for (const b of document.querySelectorAll('.sys-tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   try { localStorage.setItem(SYS_TAB_KEY, tab); } catch { /* sin almacenamiento: vale solo esta sesión */ }
