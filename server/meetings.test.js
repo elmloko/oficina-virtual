@@ -226,7 +226,7 @@ test('importar: cada trozo responde cuando ya está transcrito, y avisa si el pr
   assert.equal(log.filter((x) => x.type === 'audio').length, 1);
   workers[0].send = () => {}; // no responde
   const sent = call('POST', `/${m.id}/audio?file=1&offset=32000`, pcm(1));
-  await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300)); // margen para que la petición llegue al servidor aunque la PC vaya cargada
   workers[0].emit('exit', 1);
   assert.equal((await sent).status, 503);
 }));

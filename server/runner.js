@@ -493,7 +493,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     await gitwork.commitAll(t.worktree, `Misión #${id}: ${t.title}`);
     // Un paso de equipo lleva dentro lo de los pasos sobre los que continúa: se aplican juntos (salvo lo que cambiara después).
     const inside = [];
-    for (let p = db.getTask(stepOpts(t).on); p; p = db.getTask(stepOpts(p).on)) {
+    const previous = (x) => { const on = stepOpts(x).on; return on ? db.getTask(on) : null; };
+    for (let p = previous(t); p; p = previous(p)) {
       if (p.change_state === 'pending' && p.branch && !['queued', 'running'].includes(p.status) && await gitwork.includes(repo, t.branch, p.branch)) inside.push(p);
     }
     const r = await gitwork.apply({ repo, branch: t.branch, message: `Misión #${id}: ${t.title}` });
