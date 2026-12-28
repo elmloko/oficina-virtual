@@ -11,7 +11,7 @@ Oficina 2D pixel-art (tema Star Wars, arte original) para asignar tareas a los a
 - **Un agente o un equipo**: todo se pide en «Nueva misión». Con «Un equipo», el coordinador (Claude) la divide en pasos con dependencias; revisas el plan y lo lanzas. El proyecto y los adjuntos que pongas llegan al coordinador y a cada paso. (En la API sigue siendo `/api/objectives`.)
 - **Rutinas**: propias (escribes qué hay que hacer; el nombre y el agente se ponen solos) o desde plantillas. Aparte eliges cuándo: todos los días, de lunes a viernes, los días que marques o cada cierto tiempo, y se cambia después con «Horario»; siempre solo lectura, incluido el informe operativo sobre los Excel de `@Descargas`. Solo corren con el servidor encendido.
 - **Carpetas extra** (`EXTRA_ROOTS`): fuera de htdocs, siempre solo lectura, visibles como `@Nombre`.
-- **Uso**: misiones por agente y por día, auditoría. La interfaz ya no muestra dinero: con suscripción de Claude Code el «costo» era solo una cifra de referencia. Los topes de seguridad (diario y por tarea, en Sistema → Ajustes) siguen frenando por dentro.
+- **Uso**: misiones por agente y por día, auditoría. La interfaz ya no muestra dinero: con suscripción de Claude Code el «costo» era solo una cifra de referencia. Los topes de seguridad (diario y por tarea, en Sistema → Ajustes → Misiones y límites) siguen frenando por dentro.
 - **Sistema**: salud (servidor, Claude CLI, Ollama, carpetas), cola en vivo con pausa y cancelación total, actividad del día, fallos, próximas rutinas, registro en vivo, ajustes (presupuesto, timeout, concurrencia por motor) y administración de claves de proveedores (se guardan en `.env`, nunca se muestran).
 
 Motores: Claude (`claude -p`, usa tu suscripción, con acceso a archivos), Ollama local y **modelos en internet**
@@ -32,7 +32,7 @@ La elección se guarda en el navegador de cada equipo; `?skin=sith` fuerza uno p
 
 El conmutador de la cabecera cambia toda la oficina. Cada modo tiene sus agentes, salas, tablero y bandeja. En Sistemas el skin cambia el escenario completo. Comando Galáctico conserva su puente orbital y adopta los colores, el emblema y los atuendos del skin elegido.
 
-- **Encender y apagar**: **Sistema → Ajustes y rutinas → Modos de la oficina**. Siempre queda al menos uno encendido y apagar no borra nada. Con uno solo encendido, el conmutador desaparece.
+- **Encender y apagar**: **Sistema → Ajustes → General → Modos de la oficina**. Siempre queda al menos uno encendido y apagar no borra nada. Con uno solo encendido, el conmutador desaparece.
 - **Agentes de marketing**: la primera vez que entras se crean 51 en tu carpeta de agentes (`AGENTS_DIR`), repartidos en siete salas: dirección, publicidad, contenido, redes, imagen, video y analítica. Si una actualización trae agentes nuevos y el modo está en uso, se crean al iniciar la oficina. Nunca reemplaza uno tuyo; si borras alguno no reaparece, salvo que pulses «Crear los que faltan».
 - Las misiones anteriores a esta función son de Sistemas. Lo que está en curso en el otro modo sigue, y sus pendientes se ven como un número en el conmutador.
 - **Imágenes y video**: al elegir esos modos en «Nueva misión» se pone el motor Claude Code (puedes cambiarlo). El agente entrega SVG, HTML, guiones y subtítulos; las fotos y los clips reales los genera OpenRouter (ver «Imágenes y videos con IA»).
@@ -169,7 +169,7 @@ No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigi
 - **Cómo funciona**: un agente que necesita la opinión de otro especialista termina su respuesta con `[[CONSULTAR nombre-del-agente: pregunta]]` (el prompt le explica el formato y la lista de agentes). El sistema crea una misión **de solo lectura** para cada colega (`consult_of` apunta a la misión original), y cuando todos responden se las devuelve al agente original, que continúa y entrega el resultado final. La misión original queda «en misión» mientras espera, **sin ocupar cupo** de concurrencia (así no hay bloqueos aunque solo haya 1 Claude a la vez).
 - **Límites**: máximo 3 consultas por misión, una sola ronda (en la segunda fase no puede volver a consultar), los colegas consultados, las revisiones automáticas y las rutinas no pueden consultar a otros, y no se puede consultar a un agente inexistente ni a uno mismo. Cancelar la misión original cancela las consultas pendientes. Cada consulta gasta como una misión normal (presupuesto diario y tope por tarea incluidos).
 - **Ver cómo interactúan**: en la **Oficina**, un arco punteado une a los dos agentes mientras la consulta está en curso (globo «¿?» en quien pregunta, «…» en quien responde) y un sobre vuela de uno a otro con cada mensaje; bajo el mapa aparece el último mensaje. La pestaña **Comunicaciones** (con contador de consultas en curso) muestra cada conversación como chat; el panel de una misión muestra su conversación y el tablero marca las tarjetas «🤝 consulta de #N».
-- **Apagarlo**: botón «Colaboración» en la pestaña Comunicaciones o ajuste `collab` (0/1) en Sistema → Ajustes.
+- **Apagarlo**: botón «Colaboración» en la pestaña Comunicaciones o ajuste `collab` (0/1) en Sistema → Ajustes → Misiones y límites.
 
 ## Trabajar y guardar archivos en Documentos
 
@@ -180,7 +180,9 @@ No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigi
 
 ## Activar / desactivar motores y proveedores
 
-La pestaña **Sistema** se divide en cuatro secciones, cada una cabe en pantalla sin scroll: **Resumen** (estado, cola en vivo, actividad), **Motores y modelos**, **Ajustes y rutinas** y **Registro**. Recuerda la última que usaste.
+La pestaña **Sistema** se divide en **Resumen** (estado, cola en vivo, actividad, próximas rutinas), **Motores y modelos**, **Ajustes**, **Agentes**, **Super agentes**, **Comunicaciones** y **Registro**. Recuerda la última que usaste.
+
+**Ajustes** tiene un menú por temas: **General** (modos de la oficina y avisos), **Misiones y límites** (topes, cuántas a la vez por motor, colaboración), **Secretos** (cómo usan los agentes tus contraseñas y las guardadas), **Servidores**, **Telegram**, **Imágenes y videos** y **Copias de seguridad**. Las rutinas se gestionan en su propia pestaña, **Rutinas**.
 
 En **Sistema → Motores y modelos** (una tabla: motor · estado · modelo · acciones, en tres grupos: suscripción, en este equipo, internet) puedes apagar con el **interruptor** también **Claude Code** y **Ollama** (pide confirmación para Claude Code), y verás **LM Studio** (servidor local en `http://127.0.0.1:1234/v1`, sin clave; modelo con `LMSTUDIO_MODEL`, o redefínelo con `CUSTOM_LLM`). Un motor apagado desaparece del selector, el modo automático lo esquiva si el otro puede hacer el trabajo, y las misiones que lo exigen se rechazan con un aviso claro (ajuste `engines_off`). La **Cola en vivo** muestra Claude Code, Ollama y otros modelos con su ocupación y las misiones en curso/espera etiquetadas por motor.
 

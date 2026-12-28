@@ -1394,9 +1394,12 @@ function setupForms() {
     await refreshTrash();
   });
   refreshTrash();
-  $('#settings-form').onsubmit = guard(async (e) => {
+  for (const id of ['#settings-form', '#secrets-form']) $(id).oninput = (e) => { e.currentTarget.dataset.dirty = '1'; };
+  for (const id of ['#settings-form', '#secrets-form']) $(id).onsubmit = guard(async (e) => {
     e.preventDefault();
-    state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+    const f = e.target;
+    state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(Object.fromEntries(new FormData(f))) });
+    delete f.dataset.dirty;
     toast('Ajustes guardados', false);
   });
 }
@@ -1603,9 +1606,9 @@ const dot = (ok) => el('span', { className: ok ? 'dot-ok' : 'dot-bad' });
 const kv = (rows) => el('dl', { className: 'kv' }, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
 const span = (t) => el('span', { textContent: t });
 
+/** Rellena los formularios de ajustes, salvo el que tenga cambios sin guardar. */
 function fillSettings() {
-  const f = $('#settings-form');
-  for (const [k, v] of Object.entries(state.settings)) if (f[k] && document.activeElement !== f[k]) f[k].value = v;
+  for (const f of [$('#settings-form'), $('#secrets-form')]) if (!f.dataset.dirty) for (const [k, v] of Object.entries(state.settings)) if (f[k]) f[k].value = v;
 }
 
 /** Reconstruye un contenedor solo si sus datos cambiaron (así no se pierde lo que estás escribiendo). */
@@ -2490,12 +2493,27 @@ function setSysTab(tab) {
   if (tab === 'orquestacion') loadOrch();
 }
 
+const SET_KEY = 'oficina.settab';
+/** Tema abierto en Sistema → Ajustes: se ven solo sus tarjetas y se recuerda el último. */
+function setSettingsTopic(topic) {
+  const buttons = [...document.querySelectorAll('.set-nav button')];
+  if (!buttons.some((b) => b.dataset.set === topic)) topic = 'general';
+  for (const b of buttons) b.setAttribute('aria-current', String(b.dataset.set === topic));
+  for (const c of document.querySelectorAll('.card-sys[data-set]')) c.hidden = c.dataset.set !== topic;
+  $('#view-system').scrollTop = 0;
+  try { localStorage.setItem(SET_KEY, topic); } catch { /* sin almacenamiento: vale solo esta sesión */ }
+}
+
 function setupSystem() {
   setupOfficeCard();
   setupAgentsIO();
   setupOrchestration();
   setupVault();
   for (const b of document.querySelectorAll('.sys-tabs button')) b.onclick = () => setSysTab(b.dataset.tab);
+  for (const b of document.querySelectorAll('.set-nav button')) b.onclick = () => setSettingsTopic(b.dataset.set);
+  let topic = null;
+  try { topic = localStorage.getItem(SET_KEY); } catch { /* sin almacenamiento */ }
+  setSettingsTopic(topic);
   let saved = null;
   try { saved = localStorage.getItem(SYS_TAB_KEY); } catch { /* sin almacenamiento */ }
   setSysTab(saved);

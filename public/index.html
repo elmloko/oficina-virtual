@@ -114,7 +114,7 @@
   <section id="view-costs" class="view" hidden>
     <div class="panel usage">
       <h2>Uso y auditoría</h2>
-      <p class="hint">Cuántas misiones se hacen, con qué motor y cómo les va a los agentes. Los límites se editan en Sistema → Ajustes.</p>
+      <p class="hint">Cuántas misiones se hacen, con qué motor y cómo les va a los agentes. Los límites se editan en Sistema → Ajustes → Misiones y límites.</p>
       <div id="costs-kpi" class="kpis"></div>
       <div class="u-cols">
         <div><h3>Por agente</h3><div id="costs-agents"></div></div>
@@ -141,11 +141,21 @@
     <nav class="sys-tabs" role="tablist" aria-label="Secciones de Sistema">
       <button role="tab" data-tab="resumen" aria-selected="true">Resumen</button>
       <button role="tab" data-tab="motores" aria-selected="false">Motores y modelos</button>
-      <button role="tab" data-tab="ajustes" aria-selected="false">Ajustes y rutinas</button>
+      <button role="tab" data-tab="ajustes" aria-selected="false">Ajustes</button>
       <button role="tab" data-tab="agentes" aria-selected="false">Agentes</button>
       <button role="tab" data-tab="orquestacion" aria-selected="false">Super agentes</button>
       <button role="tab" data-tab="comunicaciones" aria-selected="false">Comunicaciones <span id="comms-badge" class="badge live" hidden>0</span></button>
       <button role="tab" data-tab="registro" aria-selected="false">Registro</button>
+    </nav>
+    <div class="sys-body">
+    <nav class="set-nav" aria-label="Temas de los ajustes">
+      <button type="button" data-set="general"><b>🏢 General</b><small>Modos de la oficina y avisos</small></button>
+      <button type="button" data-set="misiones"><b>⏱ Misiones y límites</b><small>Topes, cuántas a la vez, colaboración</small></button>
+      <button type="button" data-set="secretos"><b>🔑 Secretos</b><small>Contraseñas y tokens</small></button>
+      <button type="button" data-set="servidores"><b>🖥 Servidores</b><small>Los que operan tus agentes</small></button>
+      <button type="button" data-set="telegram"><b>📱 Telegram</b><small>La oficina en tu celular</small></button>
+      <button type="button" data-set="media"><b>🎨 Imágenes y videos</b><small>Generación con IA</small></button>
+      <button type="button" data-set="copias"><b>💾 Copias de seguridad</b><small>Guardar y restaurar todo</small></button>
     </nav>
     <div class="sys-grid">
       <article class="card-sys wide" id="card-kpi" data-g="resumen"><div id="sys-kpi" class="kpis"></div></article>
@@ -157,6 +167,8 @@
       <article class="card-sys" id="card-health" data-g="resumen"><h2>Entorno</h2><div id="sys-health"></div></article>
       <article class="card-sys span2" id="card-recent" data-g="resumen"><h2>Últimas misiones</h2><div id="sys-recent"></div></article>
       <article class="card-sys" id="card-activity" data-g="resumen"><h2>Hoy por motor</h2><div id="sys-activity"></div></article>
+      <article class="card-sys wide" id="card-schedules" data-g="resumen"><h2>Próximas rutinas <button type="button" class="mini-link" id="goto-routines">Gestionar →</button></h2><div id="sys-schedules"></div>
+        <p class="hint">Las rutinas corren en modo solo lectura y solo mientras la oficina está encendida.</p></article>
       <article class="card-sys wide" id="card-providers" data-g="motores"><h2>Motores y modelos</h2>
         <p class="hint">Apaga con el interruptor lo que no quieras usar: las misiones no lo tocarán y tus claves se conservan (viven en <code>.env</code>; solo se ve su final).</p>
         <div id="sys-engines"></div></article>
@@ -232,19 +244,25 @@
         </form>
         </section>
         <div id="sup-list" class="sup-cards"></div></article>
-      <article class="card-sys wide" id="card-spaces" data-g="ajustes"><h2>Modos de la oficina</h2>
+      <article class="card-sys wide" id="card-spaces" data-g="ajustes" data-set="general"><h2>Modos de la oficina</h2>
         <p class="hint">Cada modo tiene sus agentes, su escenario, su tablero y su bandeja. Apaga el que no uses: no se borra nada y al encenderlo vuelve todo como estaba. Siempre queda al menos uno encendido.</p>
         <div id="spaces-list" class="spaces-list"></div></article>
-      <article class="card-sys wide" id="card-media" data-g="ajustes"><h2>🎨 Imágenes y videos con IA</h2>
+      <article class="card-sys wide" id="card-media" data-g="ajustes" data-set="media"><h2>🎨 Imágenes y videos con IA</h2>
         <p class="hint">Los agentes de marketing pueden pedir fotos, ilustraciones y clips reales. Se generan con tu cuenta de OpenRouter, que <b>cobra por cada pieza</b>; el prompt sale a internet. Los precios son aproximados. El resultado aparece en el chat y en «Archivos».</p>
         <div id="media-box"></div></article>
-      <article class="card-sys wide" id="card-backup" data-g="ajustes"><h2>💾 Copias de seguridad</h2>
+      <article class="card-sys wide" id="card-backup" data-g="ajustes" data-set="copias"><h2>💾 Copias de seguridad</h2>
         <p class="hint">Misiones, ajustes, adjuntos, archivos entregados, reuniones, agentes y <b>tus claves y contraseñas</b> (<code>.env</code>, sin cifrar): quien abra la carpeta puede leerlas. Usa una carpeta de otro disco y evita las que se comparten o se sincronizan con la nube.</p>
         <div id="backup-box"></div></article>
-      <article class="card-sys wide" id="card-telegram" data-g="ajustes"><h2>📱 Telegram: la oficina en tu celular</h2>
+      <article class="card-sys wide" id="card-telegram" data-g="ajustes" data-set="telegram"><h2>📱 Telegram: la oficina en tu celular</h2>
         <p class="hint">Manda misiones, contesta a tus agentes, recibe sus archivos y cambia de modo desde el celular. El PC debe estar encendido con la oficina abierta. Editar proyectos y aplicar cambios pide <b>confirmar con un botón</b>; operar servidores y el control total solo se hacen desde aquí. Lo que escribas y lo que pidas ver pasa por los servidores de Telegram: no lo uses con información confidencial.</p>
         <div id="telegram-box"></div></article>
-      <article class="card-sys wide" id="card-vault" data-g="ajustes"><h2>🔑 Secretos</h2>
+      <article class="card-sys wide" id="card-secrets" data-g="ajustes" data-set="secretos"><h2>Cómo usan los agentes tus contraseñas</h2>
+        <form id="secrets-form" class="settings-form">
+          <fieldset><legend>Modo</legend><p class="hint"><b>Directo:</b> escribes el token en el chat y el agente lo pone tal cual; si le pides ver contraseñas o parámetros, te los muestra. El valor llega al modelo y queda en el registro. <b>Protegido:</b> se guardan en 🔑 Secretos y el agente los usa sin verlos.</p>
+            <div class="set-row"><label>Qué hacer con ellos<select name="secrets_direct"><option value="1">Directo</option><option value="0">Protegido</option></select></label></div></fieldset>
+          <button class="primary" type="submit">Guardar</button>
+        </form></article>
+      <article class="card-sys wide" id="card-vault" data-g="ajustes" data-set="secretos"><h2>🔑 Secretos</h2>
         <p class="hint">Tokens y contraseñas que los agentes pueden <b>usar sin verlos</b>: escriben <code>{{secreto:NOMBRE}}</code> en sus comandos y la oficina pone el valor al ejecutar (no queda en registros ni llega al modelo). Se guardan solo en este equipo (<code>.env</code>). Atajo: si en una respuesta escribes <code>NOMBRE_TOKEN=valor</code> (o PASSWORD, SECRET, API_KEY…), se guarda aquí solo.</p>
         <form id="vault-form" class="vault-form" autocomplete="off">
           <input id="vault-name" placeholder="NOMBRE (p. ej. SITRA_IPS_TOKEN)" aria-label="Nombre del secreto" pattern="[A-Z][A-Z0-9_]{1,47}" required>
@@ -252,9 +270,7 @@
           <button class="primary">Guardar</button>
         </form>
         <div id="vault-list"></div></article>
-      <article class="card-sys" id="card-schedules" data-g="ajustes"><h2>Próximas rutinas <button type="button" class="mini-link" id="goto-routines">Gestionar →</button></h2><div id="sys-schedules"></div>
-        <p class="hint">Las rutinas corren en modo solo lectura y solo mientras la oficina está encendida.</p></article>
-      <article class="card-sys wide" id="card-servers" data-g="ajustes"><h2>Servidores (modo infraestructura)</h2>
+      <article class="card-sys wide" id="card-servers" data-g="ajustes" data-set="servidores"><h2>Servidores (modo infraestructura)</h2>
         <p class="hint">Para tus trabajos de infraestructura: eliges un servidor como destino. Con Claude Code el agente opera el servidor por SSH: lee solo, y todo lo fuerte te lo pregunta. Entra con tu <b>llave SSH</b> o, si prefieres, con la <b>contraseña</b> que guardes aquí. La contraseña se guarda solo en este equipo (archivo <code>.env</code>), <b>nunca se envía al modelo</b> ni se muestra de nuevo, y el agente no la ve; solo la usa la oficina para conectar. La primera conexión fija la huella del servidor y avisa si después cambia.</p>
         <div id="sys-servers"></div>
         <form id="server-form" class="srv-form">
@@ -267,13 +283,11 @@
           <input name="notes" maxlength="500" placeholder="Notas (rol, stack, cuidados…)" autocomplete="off">
           <button type="submit" class="primary">Agregar</button>
         </form></article>
-      <article class="card-sys" id="card-alerts" data-g="ajustes"><h2>Avisos</h2><p class="hint">Sonido y notificaciones cuando un agente termine, falle o pida permiso. Los permisos y las misiones que esperan tu instrucción suenan aunque los avisos estén apagados.</p><div class="alerts-row"><button id="alerts-btn" type="button" aria-pressed="false" title="Sonido y notificaciones cuando un agente termine, falle o pregunte">🔕 Avisos: no</button> <button id="waiting-btn" type="button" aria-pressed="true" title="Suena (droide que pregunta) cuando una misión espera tu instrucción, y te lo recuerda a los 3 y 6 minutos">💬 Espera tu instrucción: suena</button> <button id="sound-test" type="button" title="Escuchar los sonidos de los avisos (suenen o no los avisos)">🔊 Probar</button></div></article>
-      <article class="card-sys" id="card-settings" data-g="ajustes"><h2>Ajustes</h2>
+      <article class="card-sys" id="card-alerts" data-g="ajustes" data-set="general"><h2>Avisos</h2><p class="hint">Sonido y notificaciones cuando un agente termine, falle o pida permiso. Los permisos y las misiones que esperan tu instrucción suenan aunque los avisos estén apagados.</p><div class="alerts-row"><button id="alerts-btn" type="button" aria-pressed="false" title="Sonido y notificaciones cuando un agente termine, falle o pregunte">🔕 Avisos: no</button> <button id="waiting-btn" type="button" aria-pressed="true" title="Suena (droide que pregunta) cuando una misión espera tu instrucción, y te lo recuerda a los 3 y 6 minutos">💬 Espera tu instrucción: suena</button> <button id="sound-test" type="button" title="Escuchar los sonidos de los avisos (suenen o no los avisos)">🔊 Probar</button></div></article>
+      <article class="card-sys" id="card-settings" data-g="ajustes" data-set="misiones"><h2>Misiones y límites</h2>
         <form id="settings-form" class="settings-form">
-          <fieldset><legend>Seguridad</legend><p class="hint">Topes que frenan una misión; no cobran nada. 0 = sin tope.</p>
+          <fieldset><legend>Topes por misión</legend><p class="hint">Topes que frenan una misión; no cobran nada. 0 = sin tope.</p>
             <div class="set-row"><label>Tope diario (USD)<input name="daily_budget_usd" type="number" min="0" step="0.5"></label><label>Tope por tarea (USD)<input name="task_budget_usd" type="number" min="0" step="0.5"></label><label>Tiempo máximo por tarea (min)<input name="task_timeout_min" type="number" min="1" step="1"></label></div></fieldset>
-          <fieldset><legend>Contraseñas y tokens</legend><p class="hint"><b>Directo:</b> escribes el token en el chat y el agente lo pone tal cual; si le pides ver contraseñas o parámetros, te los muestra. El valor llega al modelo y queda en el registro. <b>Protegido:</b> se guardan en 🔑 Secretos y el agente los usa sin verlos.</p>
-            <div class="set-row"><label>Modo<select name="secrets_direct"><option value="1">Directo</option><option value="0">Protegido</option></select></label></div></fieldset>
           <fieldset><legend>Colaboración</legend><p class="hint">Permite que un agente pida ayuda a otros durante la misión.</p>
             <div class="set-row"><label>Entre agentes<select name="collab"><option value="1">Activada</option><option value="0">Apagada</option></select></label></div></fieldset>
           <fieldset><legend>Misiones a la vez por motor</legend><p class="hint">Las demás esperan en la cola. En un equipo sin GPU, los modelos locales rinden mejor de uno en uno.</p>
@@ -285,6 +299,7 @@
       <article class="card-sys wide" id="card-logs" data-g="registro"><h2>Registro en vivo
           <select id="log-level" aria-label="Filtrar registro"><option value="">todo</option><option value="warn">avisos y errores</option><option value="error">solo errores</option></select></h2>
         <div id="sys-log" role="log" aria-live="off"></div></article>
+    </div>
     </div>
   </section>
 
