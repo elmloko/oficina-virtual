@@ -5,6 +5,13 @@ export const SAME_VOICE = 0.5; // parecido mínimo para considerar que es la mis
 export const MIN_VOICE_SEC = 1.2; // un «sí» o «vale» es demasiado corto para reconocer a nadie: no crea hablantes nuevos
 export const MIN_PERSON_SEC = 2; // al terminar, una «persona» con menos voz que esto en toda la reunión suele ser un murmullo de otra
 
+// En una reunión de verdad las huellas de frases cortas salen muy ruidosas y cada una parecía una persona nueva.
+// Pasado un rato de conversación se exige más voz para dar a alguien por distinto; en audios cortos no hay de dónde elegir.
+export const LONG_TALK_SEC = 60; // voz acumulada a partir de la cual se aplican estas exigencias
+export const CLEAR_VOICE_SEC = 3; // frase que basta para definir una voz
+const GROUP_VOICE = 0.4; // parecido medio para juntar dos grupos en el repaso final
+const speech = (lines) => lines.reduce((t, l) => t + l.end - l.start, 0);
+
 export function normalizeVec(v) {
   let n = 0; for (const x of v) n += x * x;
   n = Math.sqrt(n) || 1;
@@ -53,7 +60,8 @@ export function assignLive(line, lines) {
   const next = Math.max(0, ...lines.map((l) => l.speaker ?? 0)) + 1;
   if (!cents.size) return next;
   const { best, score } = closest(line.emb, cents);
-  return score >= SAME_VOICE || line.end - line.start < MIN_VOICE_SEC ? best : next;
+  const enough = speech(lines) > LONG_TALK_SEC ? CLEAR_VOICE_SEC : MIN_VOICE_SEC;
+  return score >= SAME_VOICE || line.end - line.start < enough ? best : next;
 }
 
 export const KNOWN_VOICE = 0.6; // para proponer un nombre de otra reunión se exige más parecido que dentro de una misma
@@ -85,7 +93,10 @@ export function recognize(names, lines, known) {
  * tenía cada voz, para no perder los nombres puestos durante la reunión. Devuelve el hablante de cada línea, en orden.
  */
 export function regroup(lines, { count = null } = {}) {
-  let base = lines.map((l, i) => i).filter((i) => lines[i].end - lines[i].start >= MIN_VOICE_SEC);
+  const total = speech(lines);
+  const withAtLeast = (sec) => lines.map((l, i) => i).filter((i) => lines[i].end - lines[i].start >= sec);
+  let base = withAtLeast(total > LONG_TALK_SEC ? CLEAR_VOICE_SEC : MIN_VOICE_SEC);
+  if (base.length < Math.max(2, count ?? 1)) base = withAtLeast(MIN_VOICE_SEC);
   if (base.length < (count ?? 1)) base = lines.map((l, i) => i);
   if (!base.length) return [];
 
@@ -99,7 +110,7 @@ export function regroup(lines, { count = null } = {}) {
   while (alive.size > (count ?? 1)) {
     let a = -1; let s = -Infinity;
     for (const i of alive) if (near[i].s > s) { s = near[i].s; a = i; }
-    if (a < 0 || (count == null && s < SAME_VOICE - 0.05)) break; // el parecido medio entre grupos es algo menor que contra la huella media
+    if (a < 0 || (count == null && s < GROUP_VOICE)) break; // el parecido medio entre grupos es algo menor que contra la huella media
     const { b } = near[a];
     const [na, nb] = [groups[a].length, groups[b].length];
     for (const j of alive) if (j !== a && j !== b) sim[a][j] = sim[j][a] = (sim[a][j] * na + sim[b][j] * nb) / (na + nb);
@@ -112,7 +123,8 @@ export function regroup(lines, { count = null } = {}) {
   const secs = (g) => groups[g].reduce((t, i) => t + lines[i].end - lines[i].start, 0);
   const srcOf = (g) => groups[g].map((i) => lines[i].src).find(Boolean) ?? '';
   if (count == null) {
-    const big = [...alive].filter((g) => secs(g) >= MIN_PERSON_SEC);
+    const least = Math.max(MIN_PERSON_SEC, Math.min(8, total * 0.015)); // en reuniones largas, unos pocos segundos sueltos no son otra persona
+    const big = [...alive].filter((g) => secs(g) >= least);
     for (const g of alive) if (!big.includes(g) && big.some((b) => compatible(srcOf(g), srcOf(b)))) alive.delete(g);
   }
 

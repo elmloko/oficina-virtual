@@ -122,6 +122,8 @@ export function createMeetings({ store, models, modelsDir, audio: files, engines
 
   return {
     list: () => store.list(),
+    /** ¿Entra audio ahora mismo? (una reunión abandonada sin terminar deja de contar al minuto) */
+    recording: () => [...live.values()].some((s) => Date.now() - s.at < 60_000),
     search: (q) => searchMeetings(store.list().map((m) => ({ ...m, lines: store.textLines(m.id) })), cleanText(q, 200)),
     chat: (scope) => chatView(String(scope ?? '')),
     clearChat(scope) {
@@ -183,7 +185,7 @@ export function createMeetings({ store, models, modelsDir, audio: files, engines
       files.write(id, offset + skip, buf.subarray(skip * 2));
       const marks = live.get(id)?.marks ?? [];
       [...src].forEach((c, i) => { marks[Math.floor(offset / (RATE / 10)) + i] = Number(c); });
-      live.set(id, { next: end, marks });
+      live.set(id, { next: end, marks, at: Date.now() });
       w.send({ type: 'audio', id, offset: offset + skip, pcm: pcm.slice(skip), file });
       store.update(id, { status: 'live', duration: end / RATE });
       return { next: end };

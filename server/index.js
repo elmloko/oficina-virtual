@@ -529,6 +529,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (!officeCtl.canRestart) return send(res, 409, { error: 'Para restaurar hay que reiniciar, y la oficina no se abrió con su lanzador: ciérrala y ábrela con iniciar-oficina.cmd' });
       if (closing) return send(res, 409, { error: 'La oficina ya se está cerrando' });
       if ((await readJson(req)).confirm !== true) return send(res, 409, { error: 'Restaurar reemplaza las misiones y ajustes actuales: requiere confirmación', needsConfirm: true, busy: busyTasks() });
+      if (meetings.recording()) return send(res, 409, { error: 'Hay una reunión grabando: termínala antes de restaurar, o se perdería' });
       await backups.order(r[1]);
       closing = true;
       logger.warn(`Restauración pedida: ${r[1]}`);

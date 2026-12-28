@@ -713,7 +713,13 @@ function onAudio(r, data) {
   if (r.queue.length > MAX_PENDING) r.queue.shift();
   $('#time').textContent = clock(r.offset / RATE);
   if (floating) { const t = floating.document.querySelector('.mt-time'); if (t) t.textContent = clock(r.offset / RATE); }
-  pump(r).catch((e) => { r.failed = true; showError(`No se pudo enviar el audio (${e.message}). Se guarda y se reintenta solo.`); });
+  pump(r).catch((e) => {
+    if (e.status === 404) { // la reunión ya no existe (se borró o se restauró una copia): seguir enviando no sirve
+      if (rec === r) { release(); cur = null; act(refresh)(); showError('Esta reunión ya no existe en la oficina (se borró o se restauró una copia). Se dejó de escuchar.'); }
+      return;
+    }
+    r.failed = true; showError(`No se pudo enviar el audio (${e.message}). Se guarda y se reintenta solo.`);
+  });
 }
 async function keepAwake() { try { if (rec && !rec.paused) rec.lock = await navigator.wakeLock?.request('screen'); } catch { /* sin permiso: el equipo puede suspenderse */ } }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
