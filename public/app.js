@@ -3,7 +3,6 @@ import { setupSkins, paintUi } from './skin-picker.js';
 import { agentPortrait, initAgentPortraits } from './portraits.js';
 // UI sin build. Todo texto de usuario entra por textContent (nunca innerHTML).
 import { createOffice } from './office.js';
-import { getLeaderSprite } from './leader-sprites.js';
 import { createSupersUi } from './supers-ui.js';
 import { deptView, stageFor, uniformLabel } from './skins.js';
 import { deptOf, deptsOf } from './office-layout.js';
@@ -1239,8 +1238,9 @@ function setupForms() {
     const fd = new FormData(f);
     const { crew, autorun, ...fields } = Object.fromEntries(fd);
     const team = crew === 'team'; // un equipo: el coordinador lo divide en pasos (en la API, un «objetivo»)
-    const { description, project, engine, model, model_pick } = fields;
-    const body = { ...(team ? { description, project, engine, model, model_pick, autorun: !!autorun, skin: currentSkinId() } : fields), review: fd.getAll('review') };
+    const { description, project, engine, model, model_pick, orch: way } = fields;
+    delete fields.orch;
+    const body = { ...(team ? { description, project, engine, model, model_pick, autorun: !!autorun, orch: way, skin: currentSkinId() } : fields), review: fd.getAll('review') };
     if (PICK_ENGINES.includes(body.engine)) body.model = body.model_pick || ''; // '' = el predeterminado del motor
     delete body.model_pick;
     const runNow = document.activeElement?.id === 'new-run' || f.dataset.run === '1';
@@ -1255,7 +1255,7 @@ function setupForms() {
         toast(r ? (team ? 'Preparando el plan del equipo' : 'Misión lanzada') : 'Misión creada en el Hangar (no se lanzó)', false);
       } catch (x) { toast(`La misión se creó pero no pudo lanzarse: ${x.message}`); }
     }
-    if (team) openDrawer(task.id); // ahí aparece el plan
+    if (team) { openDrawer(task.id); loadOrch(); } // ahí aparece el plan; la oficina muestra a quien lidera
   });
   $('#new-run').addEventListener('click', () => { $('#new-form').dataset.run = '1'; });
   $('#new-save').addEventListener('click', () => { delete $('#new-form').dataset.run; });
@@ -1317,7 +1317,7 @@ function setupForms() {
   taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
   taskForm.description.addEventListener('input', () => updateWho());
-  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
+  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; fillOrch(orch.data?.mode); }));
   const rf = $('#routine-form');
   const syncWhen = () => {
     const freq = rf.freq.value;
@@ -1354,7 +1354,7 @@ function setupForms() {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
   }
   $('#meet-btn').onclick = () => window.open('/reunion.html', '_blank');
-  const openNew = (crew) => { refreshModels(); openTaskDialog((f) => { f.crew.value = crew; syncCrew(); syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
+  const openNew = (crew) => { refreshModels(); openTaskDialog((f) => { f.crew.value = crew; fillOrch(orch.data?.mode); syncCrew(); syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
   $('#new-btn').onclick = () => openNew('solo');
   openTeamDialog = () => openNew('team');
   // pantalla completa de toda la oficina; el estado se sincroniza también si se sale con Esc
@@ -1553,7 +1553,7 @@ function auditInfo(a) {
     'schedule.create': ['Rutina creada', 'task'], 'schedule.update': ['Horario de rutina cambiado', 'task'], 'schedule.delete': ['Rutina borrada', 'task'], 'schedule.run': ['Rutina ejecutada', 'task'], 'attachment.add': ['Archivo adjuntado', 'task'], 'attachment.delete': ['Adjunto borrado', 'task'], 'agent.create': ['Agente creado', 'sys'],
     'agent.export': ['Agentes exportados', 'sys'], 'agent.import': ['Agentes importados', 'sys'], 'super.create': ['Super agente creado', 'sys'], 'super.update': ['Super agente cambiado', 'sys'], 'super.delete': ['Super agente borrado', 'sys'],
     'file.delete': ['Archivo borrado', 'task'], 'trash.empty': ['Papelera vaciada', 'task'], 'trash.auto': ['Papelera: borrado automático', 'task'],
-    'office.restart': ['Oficina reiniciada', 'sys'], 'office.stop': ['Oficina detenida', 'sys'], 'spaces.update': ['Modo de la oficina cambiado', 'sys'], 'orchestration.mode': ['Orquestación cambiada', 'sys'],
+    'office.restart': ['Oficina reiniciada', 'sys'], 'office.stop': ['Oficina detenida', 'sys'], 'spaces.update': ['Modo de la oficina cambiado', 'sys'], 'orchestration.mode': ['Forma de organizar equipos cambiada', 'sys'],
     'servers.update': ['Servidores guardados', 'sys'], 'servers.hostkey': ['Huella del servidor fijada', 'sys'], 'servers.password.set': ['Contraseña de servidor guardada', 'sys'], 'servers.password.remove': ['Contraseña de servidor quitada', 'sys'],
     'vault.set': ['Secreto guardado', 'sys'], 'vault.view': ['Secreto consultado', 'sys'], 'vault.remove': ['Secreto borrado', 'sys'],
     'infra.ask': ['Permiso pedido', 'task'], 'infra.approve': ['Permiso concedido', 'task'], 'infra.deny': ['Permiso denegado', 'task'], 'infra.exec': ['Comando en servidor', 'task'], 'infra.private': ['Salida mostrada solo a ti', 'task'], 'infra.allowall.on': ['«Permitir todo» encendido', 'task'], 'infra.allowall.off': ['«Permitir todo» apagado', 'task'],
@@ -2368,55 +2368,35 @@ async function loadOrch() {
     orch.error = null; orch.stale = false;
   } catch (e) {
     orch.stale = e.status === 404;
-    orch.error = orch.stale ? (state.server?.can_restart ? 'El servidor de la oficina es anterior a este cambio y hay que reiniciarlo.' : OLD_SERVER) : `No se pudo cargar la orquestación: ${e.message}`;
+    orch.error = orch.stale ? (state.server?.can_restart ? 'El servidor de la oficina es anterior a este cambio y hay que reiniciarlo.' : OLD_SERVER) : `No se pudieron cargar los equipos: ${e.message}`;
   }
   renderOrch();
 }
 
 const currentLeader = () => orch.data?.leaders.find((l) => l.id === currentSkinId()) ?? orch.data?.leader ?? null;
 
-function orchNote(d) {
-  if (d.mode === 'synced') return 'El líder cambia según el mapa (skin) que tengas puesto al crear la misión en equipo.';
-  if (d.mode === 'custom') return `Las misiones en equipo se repartirán solo entre tus ${d.supers.length} super agente(s).`;
-  return 'El coordinador reparte cada misión en equipo entre los agentes que mejor encajen; las demás las hace un solo agente.';
-}
+/** Las formas de organizar un equipo, en palabras de quien crea la misión. */
+const orchWays = (d) => [
+  ['individual', 'Un coordinador reparte el trabajo', 'Elige solo a los agentes que hacen falta. Lo normal para la mayoría de trabajos.'],
+  ['synced', `${currentLeader()?.name ?? 'El líder del mapa'} lidera a todos`, 'Reparte entre más agentes y al final junta todo en un único resultado. Más completo, y gasta más. El líder cambia con el mapa.'],
+  ['custom', 'Solo mis super agentes', `Reparte únicamente entre los que creaste: ${d.supers.map((x) => x.name).join(', ')}.`],
+];
 
-async function chooseOrch(id) {
-  if (!orch.data) { toast(orch.error ?? 'Cargando la orquestación…'); return; }
-  if (id === 'custom' && !orch.data.supers.length) {
-    toast('Para usar Personalizada crea primero un super agente (formulario de abajo)');
-    $('#sup-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    $('#sup-form').elements.theme.focus({ preventScroll: true });
-    return;
-  }
-  Object.assign(orch.data, await apiPut('/api/orchestration', { mode: id, skin: currentSkinId() }));
-  renderOrch(); toast(`Orquestación: ${orch.data.modes[id].label}`, false);
+/** Pone las opciones en «¿Cómo se organiza?»: por defecto, la que usaste la última vez. */
+function fillOrch(keep = $('#new-form').orch.value) {
+  const sel = $('#new-form').orch; const d = orch.data;
+  if (!d) { $('#obj-orch').textContent = orch.error ?? ''; return; }
+  sel.replaceChildren(...orchWays(d).map(([id, label]) => el('option', { value: id, disabled: id === 'custom' && !d.supers.length, textContent: id === 'custom' && !d.supers.length ? `${label} (créalos en Sistema → Super agentes)` : label })));
+  sel.value = [...sel.options].some((o) => o.value === keep && !o.disabled) ? keep : d.mode;
+  $('#obj-orch').textContent = orchWays(d).find(([id]) => id === sel.value)?.[2] ?? '';
 }
 
 function renderOrch() {
   const d = orch.data;
-  const label = d ? d.modes[d.mode].label : orch.error ? 'sin conexión' : '…';
   const leader = d?.mode === 'synced' ? currentLeader() : null;
-  $('#orch-bar').dataset.mode = d?.mode ?? '';
-  $('#orch-bar-mode').textContent = label.toUpperCase();
-  $('#orch-bar-info').textContent = !d ? (orch.error ? '· reinicia la oficina' : '') : leader ? `· lidera ${leader.name} y entrega un resultado único` : d.mode === 'custom' ? `· reparten: ${d.supers.map((s) => s.name).join(', ')}` : '· cada agente con su tarea';
-  $('#obj-orch').textContent = d ? `Modo de orquestación: ${label}${leader ? ` · lidera ${leader.name}` : ''}` : '';
+  fillOrch();
   $('#orch-error').replaceChildren(orch.error ?? '', ...(orch.stale && state.server?.can_restart ? [el('button', { type: 'button', className: 'primary', textContent: 'Reiniciar ahora', onclick: restartOffice })] : []));
   $('#orch-error').hidden = !orch.error;
-  for (const b of document.querySelectorAll('[data-orch]')) {
-    const on = b.dataset.orch === d?.mode;
-    b.setAttribute('aria-checked', String(on));
-    b.querySelector('.orch-use').textContent = on ? '✓ Modo activo' : 'Usar este modo';
-  }
-  const box = $('#orch-leader');
-  box.hidden = !leader;
-  if (leader) {
-    const ctx = box.querySelector('canvas').getContext('2d');
-    ctx.clearRect(0, 0, 16, 22); ctx.drawImage(getLeaderSprite(leader.id), 0, 0);
-    box.querySelector('b').textContent = `★ ${leader.name}`;
-    box.querySelector('span').textContent = `${leader.role}. Recibe tu misión, la reparte entre los agentes y cierra con un resultado único.`;
-  }
-  $('#orch-note').textContent = d ? orchNote(d) : '';
   office?.update({ hq: leader ? { mode: 'synced', leader } : d?.mode === 'custom' ? { mode: 'custom', supers: d.supers } : null });
   if (d) supersUi.render();
 }
@@ -2433,10 +2413,8 @@ const supersUi = createSupersUi({
 
 function setupOrchestration() {
   supersUi.setup();
-  for (const b of document.querySelectorAll('[data-orch]')) b.onclick = guard(() => chooseOrch(b.dataset.orch));
-  $('#orch-chip').onclick = () => { document.querySelector('#tabs [data-view=system]').click(); setSysTab('orquestacion'); };
-  $('#orch-go').onclick = () => openTeamDialog();
-  loadOrch(); // modo activo en la cabecera y líder en la oficina
+  $('#new-form').orch.onchange = () => fillOrch();
+  loadOrch(); // formas de organizar un equipo y líder en la oficina
 }
 
 const SYS_TAB_KEY = 'oficina.systab';

@@ -1,4 +1,4 @@
-// Constructor de super agentes (Sistema → Orquestación): plantillas, buscador de personalidades, vista previa y tarjetas.
+// Constructor de super agentes (Sistema → Super agentes): plantillas, buscador de personalidades, vista previa y tarjetas.
 import { deptsOf, deptOf } from './office-layout.js';
 import { COSTUME_NAMES, COLORS, getSuperSprite } from './super-look.js';
 

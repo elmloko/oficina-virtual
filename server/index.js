@@ -1096,8 +1096,9 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       for (const k of ['title', 'description']) if (typeof body[k] === 'string') { const g = guardSecrets(body[k]); body[k] = g.text; vaulted.push(...g.names); } // igual que en una misión: el agente nunca ve la clave
       if (body.title === undefined && typeof body.description === 'string') body.title = titleFrom(body.description); // un solo texto: el título sale de él
       if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Cuéntame qué quieres lograr' });
-      const mode = db.orchestration();
-      if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Modo personalizado sin super agentes: crea uno en Sistema → Orquestación o cambia de modo' });
+      const mode = body.orch ?? db.orchestration(); // cómo se organiza el equipo: lo que elijas o, si no dices nada, lo último que usaste
+      if (!isOrchMode(mode)) return send(res, 400, { error: 'Forma de organizar el equipo inválida' });
+      if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Aún no tienes super agentes: crea uno en Sistema → Super agentes o elige otra forma de organizar el equipo' });
       const project = body.project || null;
       if (isServerRef(project) && !db.servers().some((s) => `srv:${s.name}` === project)) return send(res, 400, { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' });
       if (project && !isServerRef(project) && !resolveProject(project)) return send(res, 400, { error: 'Proyecto fuera de htdocs o inexistente' });
@@ -1109,6 +1110,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (chain.error) return send(res, 400, { error: chain.error });
       const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', project, chain: chain.value, agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });
       db.updateTask(task.id, { step_opts: JSON.stringify({ engine, model }), ...(body.autorun === true ? { autorun: 1 } : {}) });
+      if (mode !== db.orchestration()) db.setOrchestration(mode); // se recuerda para la próxima
       db.audit('objective.create', task.id, task.title);
       emit(task.id);
       for (const n of vaulted) runner.log(task.id, 'info', `🔑 Guardé ${n} en tus secretos: el agente solo ve ${placeholder(n)} y la oficina pone el valor al ejecutar.`);

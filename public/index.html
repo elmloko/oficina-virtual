@@ -33,10 +33,6 @@
       </nav>
       <div id="stats" aria-live="polite"></div>
     </div>
-    <div id="orch-bar" data-mode="">
-      <span>Orquestación:</span> <b id="orch-bar-mode">…</b> <span id="orch-bar-info"></span>
-      <button id="orch-chip" type="button">⚙ Cambiar orquestación</button>
-    </div>
   </header>
 
   <section id="view-office" class="view">
@@ -147,7 +143,7 @@
       <button role="tab" data-tab="motores" aria-selected="false">Motores y modelos</button>
       <button role="tab" data-tab="ajustes" aria-selected="false">Ajustes y rutinas</button>
       <button role="tab" data-tab="agentes" aria-selected="false">Agentes</button>
-      <button role="tab" data-tab="orquestacion" aria-selected="false">Orquestación</button>
+      <button role="tab" data-tab="orquestacion" aria-selected="false">Super agentes</button>
       <button role="tab" data-tab="comunicaciones" aria-selected="false">Comunicaciones <span id="comms-badge" class="badge live" hidden>0</span></button>
       <button role="tab" data-tab="registro" aria-selected="false">Registro</button>
     </nav>
@@ -175,22 +171,9 @@
         </div>
         <div id="ag-preview"></div>
         <div id="ag-list"></div></article>
-      <article class="card-sys wide" id="card-orch" data-g="orquestacion"><h2>Modo de orquestación</h2>
-        <p class="hint">Define cómo se reparte el trabajo cuando una misión la hace <b>un equipo</b> (las de un solo agente funcionan igual en todos los modos).</p>
-        <p class="orch-error" id="orch-error" role="alert" hidden></p>
-        <div id="orch-modes" class="orch-modes" role="radiogroup" aria-label="Modo de orquestación">
-          <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="individual">
-            <b>Individual</b><em>Tú → agente → su tarea</em><span>Cada agente tiene una tarea específica. Es el funcionamiento de siempre.</span><i class="orch-use">Usar este modo</i></button>
-          <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="synced">
-            <b>Sincronizada</b><em>Tú → líder → todos los agentes → 1 resultado</em><span>El personaje principal del mapa centraliza todo, reparte las tareas y entrega un resultado único.</span><i class="orch-use">Usar este modo</i></button>
-          <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="custom">
-            <b>Personalizada</b><em>Varios agentes → super agente → tareas</em><span>Juntas personalidades en super agentes por tema y las misiones en equipo se reparten solo entre ellos.</span><i class="orch-use">Usar este modo</i></button>
-        </div>
-        <div id="orch-leader" class="orch-leader" hidden><canvas width="16" height="22" aria-hidden="true"></canvas><div><b></b><span></span></div></div>
-        <p class="hint" id="orch-note"></p>
-        <button type="button" id="orch-go" class="primary">👥 Nueva misión en equipo con este modo</button></article>
       <article class="card-sys wide" id="card-supers" data-g="orquestacion"><h2>Super agentes <span id="sup-count" class="muted"></span></h2>
-        <p class="hint">Un super agente junta varias personalidades para un tema. Elige una plantilla o ármalo a tu gusto: se guarda como un agente más y es quien trabaja en el modo <b>Personalizada</b>.</p>
+        <p class="orch-error" id="orch-error" role="alert" hidden></p>
+        <p class="hint">Un super agente junta varias personalidades para un tema. Elige una plantilla o ármalo a tu gusto: se guarda como un agente más y puedes darle misiones, o formar un equipo solo con ellos: «Nueva misión» → «Un equipo» → «Solo mis super agentes».</p>
         <div id="sup-templates" class="sup-templates" aria-label="Plantillas rápidas"></div>
         <form id="sup-form" class="sup-form" autocomplete="off">
           <div class="sup-build">
@@ -298,7 +281,8 @@
         <input type="hidden" name="agent" value="auto">
         <div data-for="solo"><div id="who" class="who-box" aria-live="polite"></div></div>
         <div data-for="team">
-          <p class="orch-current" id="obj-orch"></p>
+          <label>¿Cómo se organiza? <select name="orch"></select></label>
+          <p class="hint" id="obj-orch"></p>
           <p class="hint">Primero sale un plan con los pasos y quién hace cada uno. Trabajan <b>por turnos</b>: cada agente espera al anterior, lee lo que hizo y continúa sobre sus archivos. Si algún paso edita archivos, no arranca hasta que lo confirmas.</p>
           <label class="obj-auto"><input type="checkbox" name="autorun" checked> Lanzar el plan automáticamente si ningún paso edita archivos (gasta presupuesto sin preguntarte)</label>
           <p class="mode-hint" id="team-srv" hidden>🖥 En el servidor entran <b>de uno en uno</b>: cada agente espera al anterior y lee lo que hizo antes de tocar nada. Si uno falla, los siguientes no siguen. Siempre ves el plan y lo lanzas tú, y lo fuerte (borrar, reiniciar, instalar…) te lo pregunta. Los revisores no entran al servidor.</p>

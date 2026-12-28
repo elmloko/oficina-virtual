@@ -81,6 +81,8 @@ Al crear una misión puedes marcar **revisores** (`reviewer`, `security`, `teste
 
 **En equipo**, las «Opciones avanzadas» valen para todos: el motor y el modelo los usan los pasos (el plan lo hace siempre Claude Code) y cada revisor entra como paso final del plan, con el resultado y los cambios de todos los pasos. Si un paso falla, no se revisa.
 
+**¿Cómo se organiza?** Al elegir «Un equipo» decides quién reparte: un coordinador (solo los agentes necesarios), el líder del mapa (más agentes y un único resultado final) o solo tus super agentes. Se recuerda lo último que usaste. Los super agentes se crean en Sistema → Super agentes.
+
 **Por turnos**: en un equipo los pasos corren **de uno en uno**, en el orden del plan. Cada agente recibe lo que hicieron los anteriores (completo si lo necesita, lo principal si no) y ve sus archivos: el que edita parte de la rama del paso anterior, el que solo lee mira esa copia y, en Documentos, comparten carpeta. Si un paso falla no siguen los que lo necesitan ni los que editan el mismo proyecto; los demás continúan sabiendo que falló. Al aplicar los cambios de un paso entran también los de los pasos sobre los que continúa, así que basta con aplicar el último. Los revisores del final pueden ir a la vez, porque no cambian nada.
 
 **En equipo sobre un servidor**: los pasos que entran al servidor van **de uno en uno**; cada uno espera a los anteriores y recibe lo que hicieron, y si uno falla los siguientes no siguen. Mientras un paso trabaja, ninguna otra misión entra a ese servidor. El plan nunca se lanza solo, los permisos por comando son los de siempre, y ni el coordinador, ni los revisores, ni los colegas consultados tienen acceso al servidor.

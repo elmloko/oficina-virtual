@@ -226,6 +226,16 @@ test('personalizada: exige super agentes y el plan solo admite los suyos', async
   assert.equal(app.db.children(o2.id)[0].agent, 'api-segura');
 });
 
+test('la forma de organizar el equipo se elige en la misión y se recuerda', async () => {
+  const mk = async (body) => (await call('POST', '/api/objectives', { description: 'Algo', skin: 'jedi', ...body }));
+  assert.equal((await mk({ orch: 'inventada' })).status, 400);
+  assert.equal((await mk({ orch: 'synced' })).body.orch, 'synced:jedi');
+  assert.equal((await call('GET', '/api/orchestration')).body.mode, 'synced');
+  assert.equal((await mk({})).body.orch, 'synced:jedi');
+  assert.equal((await mk({ orch: 'individual' })).body.orch, null);
+  assert.equal((await mk({ orch: 'custom' })).body.orch, 'custom'); // hay un super agente
+});
+
 test('borrar el último super agente devuelve el modo a individual', async () => {
   assert.equal((await call('DELETE', '/api/orchestration/supers/backend')).status, 409);
   const r = await call('DELETE', '/api/orchestration/supers/api-segura');
