@@ -9,9 +9,9 @@ import { NAME_RE, MAX_AGENT_BYTES, normalize, parseAgent } from './agents-io.js'
 import { buildPlanPrompt } from './coordinator.js';
 
 export const ORCH_MODES = {
-  individual: { label: 'Individual', desc: 'Cada agente recibe una tarea específica. Es el funcionamiento de siempre: eliges el agente en cada misión o el coordinador reparte un objetivo en pasos.' },
-  synced: { label: 'Sincronizada', desc: 'Un líder (el personaje principal del mapa activo) centraliza el objetivo, reparte tareas entre todos los agentes y cierra con un resultado único.' },
-  custom: { label: 'Personalizada', desc: 'Creas super agentes juntando las personalidades de varios agentes, según el tema. Los objetivos se reparten solo entre tus super agentes.' },
+  individual: { label: 'Individual', desc: 'Cada agente recibe una tarea específica. Es el funcionamiento de siempre: eliges el agente en cada misión o el coordinador reparte una misión en equipo en pasos.' },
+  synced: { label: 'Sincronizada', desc: 'Un líder (el personaje principal del mapa activo) centraliza la misión en equipo, reparte tareas entre todos los agentes y cierra con un resultado único.' },
+  custom: { label: 'Personalizada', desc: 'Creas super agentes juntando las personalidades de varios agentes, según el tema. Las misiones en equipo se reparten solo entre tus super agentes.' },
 };
 export const isOrchMode = (m) => Object.hasOwn(ORCH_MODES, m);
 
@@ -45,8 +45,8 @@ export function parseOrchTag(tag) {
 }
 
 /** Prompt del líder: el mismo contrato JSON del coordinador, pero con la persona del mapa y un reparto que involucra a todos los que aporten. */
-export function buildSyncedPrompt(objective, agents, projects, leader) {
-  const base = buildPlanPrompt(objective, agents, projects);
+export function buildSyncedPrompt(objective, agents, projects, leader, server = null) {
+  const base = buildPlanPrompt(objective, agents, projects, server);
   return `Eres ${leader.name}, ${leader.role}. Tu estilo: ${leader.voice}. Conduces la oficina como líder: el tono de tu voz solo se nota en los títulos y descripciones de los pasos; el contenido técnico debe ser claro, preciso y accionable.
 
 MODO ORQUESTACIÓN SINCRONIZADA: tú centralizas todo. Reparte el objetivo entre TODOS los agentes que aporten algo (no te limites a uno o dos si hay más especialidades útiles), de modo que sus resultados se complementen. El ÚLTIMO paso es la consolidación: lo hace el agente más adecuado (por ejemplo reporter, docs o claude), depende de TODOS los pasos anteriores y entrega un único resultado final integrado, con conclusiones, decisiones pendientes y siguientes pasos.
@@ -62,12 +62,14 @@ export function ensureConsolidation(steps) {
 }
 
 /** Prompt del modo personalizado: el coordinador solo conoce a los super agentes. */
-export function buildCustomPrompt(objective, supers, projects) {
-  return `Trabajas solo con los SUPER AGENTES de esta oficina: cada uno mezcla la personalidad de varios agentes para un tema concreto. Asigna cada paso al super agente cuyo tema encaje mejor.\n\n${buildPlanPrompt(objective, supers, projects)}`;
+export function buildCustomPrompt(objective, supers, projects, server = null) {
+  return `Trabajas solo con los SUPER AGENTES de esta oficina: cada uno mezcla la personalidad de varios agentes para un tema concreto. Asigna cada paso al super agente cuyo tema encaje mejor.\n\n${buildPlanPrompt(objective, supers, projects, server)}`;
 }
 
 /** Marca (columna orch) del paso que consolida: corre aunque otros fallen y su resultado pasa al objetivo. */
 export const FINAL_STEP = 'final';
+/** Marca del paso que revisa el trabajo de todo el equipo (revisión automática). */
+export const REVIEW_STEP = 'review';
 
 /** Contexto que recibe cada paso: el objetivo completo, quién coordina, el reparto y cuál es su parte. */
 export function stepContext(objective, step, siblings) {
@@ -77,8 +79,12 @@ export function stepContext(objective, step, siblings) {
   const plan = siblings.map((s) => `- #${s.id} ${s.agent}: ${s.title}${s.id === step.id ? '  ← TU PARTE' : ''}`).join('\n');
   const rule = step.orch === FINAL_STEP
     ? 'Eres quien consolida: integra los resultados de los demás en UN solo informe final (resumen, lo hecho, contradicciones resueltas, pendientes y siguientes pasos). Si algún paso falló, dilo y no inventes su contenido.'
+    : step.orch === REVIEW_STEP ? 'Eres quien revisa: juzga el trabajo conjunto del equipo, sin rehacerlo.'
     : 'Haz solo tu parte, sin repetir la de los demás, y entrega un resultado que se pueda integrar en el informe final.';
-  return `--- Coordinación ---\nObjetivo general (contexto, no lo resuelvas entero):\n${goal}\nCoordina: ${boss}.\nReparto:\n${plan}\n${rule}`;
+  const turns = step.orch === FINAL_STEP || step.orch === REVIEW_STEP ? '' : String(step.project ?? '').startsWith('srv:')
+    ? '\nVarios agentes trabajan en este servidor POR TURNOS y ahora es el tuyo: nadie más del equipo lo está tocando. Antes de actuar, lee lo que hicieron los pasos previos y comprueba el estado actual. Si un paso previo quedó a medias, falló o el usuario rechazó algo que necesitas, no sigas encima: explícalo y termina. Al acabar deja escrito para el siguiente: qué cambiaste (rutas y servicios exactos), qué comprobaste, qué quedó pendiente y cómo deshacerlo.'
+    : '\nEl equipo trabaja POR TURNOS y ahora es el tuyo. Antes de empezar lee lo que hicieron los pasos previos y continúa sobre ello: no lo repitas, no lo deshagas ni lo contradigas sin explicarlo; los archivos que veas ya incluyen sus cambios. Si algo de lo que dejaron te impide hacer bien tu parte, dilo claramente. Al acabar deja escrito para el siguiente: qué hiciste o decidiste, qué archivos tocaste, qué comprobaste y qué quedó pendiente.';
+  return `--- Coordinación ---\nObjetivo general (contexto, no lo resuelvas entero):\n${goal}\nCoordina: ${boss}.\nReparto:\n${plan}\n${rule}${turns}`;
 }
 
 // ---------- super agentes ----------

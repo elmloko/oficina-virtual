@@ -118,6 +118,20 @@ test('misión que edita en Documentos: trabaja en una carpeta nueva con el nombr
   assert.equal(readdirSync(docs).filter((n) => n.startsWith('Manual de usuario')).length, 1);
 });
 
+test('equipo en Documentos: todos los pasos comparten la carpeta del primero', async () => {
+  const db = openDb(':memory:');
+  const { spawnFn, calls } = writerClaude('parte.md');
+  const runner = createRunner(db, () => {}, { spawnFn, registry, docsRoot: docs });
+  const obj = db.createTask({ title: 'Informe en equipo', agent: 'docs', kind: 'objective' });
+  const mk = (title, mode, after) => { const t = db.createTask({ title, agent: 'docs', project: DOCS_PROJECT, mode, parent_id: obj.id }); db.updateTask(t.id, { step_opts: JSON.stringify({ after }) }); return t.id; };
+  const a = mk('Borrador en equipo', 'edit', []); const b = mk('Corrección en equipo', 'edit', [a]); const c = mk('Lectura en equipo', 'read', [a, b]);
+  for (const id of [a, b, c]) runner.enqueue(id);
+  await waitFor(() => db.getTask(c).status === 'review');
+  const folder = join(docs, 'Borrador en equipo');
+  assert.deepEqual(calls.map((x) => x.cwd), [folder, folder, folder]);
+  assert.equal(readdirSync(docs).filter((n) => n.endsWith('en equipo')).length, 1);
+});
+
 test('misión en Documentos que no guarda nada o falla: no deja carpetas vacías; en solo lectura no crea carpeta', async () => {
   const before = readdirSync(docs).length;
   const db = openDb(':memory:');

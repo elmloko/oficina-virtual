@@ -15,9 +15,9 @@ const ENGINE_NAME = { claude: 'Claude Code', ollama: 'Ollama', codex: 'Codex' };
 
 /** `down`: motores encendidos en Sistema pero con el servidor apagado: Auto los esquiva (si se elige a mano, falla con mensaje claro).
  * `off`: motores locales apagados por el usuario ('claude', 'ollama'). Si el elegido está apagado, devuelve `blocked`. */
-export function route({ agent, engine = 'auto', mode = 'read', project = null }, off = [], down = []) {
+export function route({ agent, engine = 'auto', mode = 'read', project = null, kind = 'task' }, off = [], down = []) {
   const extra = typeof project === 'string' && project.startsWith('@'); // carpetas extra: solo lectura
-  const server = typeof project === 'string' && project.startsWith('srv:'); // servidor: modo infraestructura (plan y comandos)
+  const server = kind !== 'objective' && typeof project === 'string' && project.startsWith('srv:'); // servidor: modo infraestructura (plan y comandos); quien coordina un equipo solo planifica, nunca entra
   const forcedRead = INFRA.has(agent) || extra;
   // «infra»: con servidor de destino opera por la oficina (lo fuerte se aprueba); sin servidor, solo entrega un plan.
   // «full»: control total de este equipo; lo eliges tú a propósito, así que ningún agente lo rebaja a solo lectura.

@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS = {
 const LIMIT_KEYS = new Set(['max_claude', 'max_ollama', 'max_api', 'max_codex', 'max_lmstudio']);
 
 const TASK_COLUMNS = ['title', 'description', 'project', 'agent', 'engine', 'mode', 'status', 'result', 'error',
-  'cost_usd', 'started_at', 'finished_at', 'parent_id', 'depends_on', 'kind', 'schedule_id', 'model', 'reply_text', 'branch', 'worktree', 'base_sha', 'change_state', 'chain_fired', 'workdir', 'used_model', 'allow_all', 'recipe', 'chain', 'deleted_at', 'orch', 'autorun'];
+  'cost_usd', 'started_at', 'finished_at', 'parent_id', 'depends_on', 'kind', 'schedule_id', 'model', 'reply_text', 'branch', 'worktree', 'base_sha', 'change_state', 'chain_fired', 'workdir', 'used_model', 'allow_all', 'recipe', 'chain', 'deleted_at', 'orch', 'autorun', 'step_opts'];
 
 function addColumnIfMissing(db, table, column, ddl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -167,6 +167,7 @@ export function openDb(file = config.dbFile) {
   addColumnIfMissing(db, 'tasks', 'consult_of', 'INTEGER'); // misión creada porque la #consult_of pidió ayuda a este agente
   addColumnIfMissing(db, 'tasks', 'deleted_at', 'TEXT'); // papelera: la misión (con su chat) se puede restaurar hasta que se vacíe
   addColumnIfMissing(db, 'tasks', 'autorun', 'INTEGER'); // objetivo: lanzar el plan solo si ningún paso edita
+  addColumnIfMissing(db, 'tasks', 'step_opts', 'TEXT'); // misión en equipo: motor y modelo de sus pasos, {engine, model}; en un paso: {after: pasos a los que espera, on: paso sobre cuyos cambios continúa}
   addColumnIfMissing(db, 'tasks', 'orch', 'TEXT'); // orquestación del objetivo: «synced:<skin>» (líder del mapa) o «custom» (super agentes); vacío = individual
   addColumnIfMissing(db, 'tasks', 'recipe', 'TEXT'); // modo de trabajo que actúa (fix, laravel, srv_pull…): «mode» guarda su permiso
   addColumnIfMissing(db, 'tasks', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`); // modo de la oficina al que pertenece: sistemas | marketing

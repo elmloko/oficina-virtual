@@ -4,7 +4,8 @@ import { cleanTitle } from './titles.js';
 
 export const MAX_STEPS = 12;
 
-export function buildPlanPrompt(objective, agents, projects) {
+/** `server` ({ name, env }): servidor que eligió el usuario; sus pasos entran por turnos y ven lo que hicieron los anteriores. */
+export function buildPlanPrompt(objective, agents, projects, server = null) {
   const roster = agents.map((a) => `- ${a.name}: ${a.description}`).join('\n');
   const projs = projects.map((p) => p.name).join(', ');
   return `Eres el coordinador de una oficina de agentes. Divide el OBJETIVO en pasos ejecutables y asigna cada uno al agente más adecuado.
@@ -19,9 +20,11 @@ PROYECTOS VÁLIDOS (carpetas): ${projs}
 
 Reglas:
 - Máximo ${MAX_STEPS} pasos. Cada paso debe ser concreto y verificable.
-- "depends_on" lista los índices (desde 0) de pasos anteriores cuyo resultado necesita. Solo índices menores al del paso.
+- "depends_on" lista los índices (desde 0) de pasos anteriores cuyo resultado necesita (si uno de esos falla, el paso no se ejecuta). Solo índices menores al del paso.
+- El equipo trabaja por turnos, en el orden de la lista: cada paso espera a los anteriores, recibe lo que hicieron y continúa sobre los archivos que dejaron. Ordénalos con esa lógica (primero entender, luego cambiar, al final comprobar) y que dos pasos no hagan lo mismo.
 - Usa "mode":"edit" solo si el paso debe modificar archivos; en cualquier otro caso "read".
-- Los pasos de infraestructura (despliegues, apply, borrados) deben ser solo de planificación ("read").
+${server ? `- El usuario eligió el servidor «${server.name}» (${server.env}). Los pasos que necesiten entrar en él llevan "project":"srv:${server.name}" y "mode":"read" (la oficina les da acceso y le pide permiso al usuario para lo delicado). Los demás pasos no llevan ese project.
+- En el servidor: primero diagnosticar sin cambiar nada, luego los cambios (uno por paso, pequeños y reversibles) y al final verificar.` : '- Los pasos de infraestructura (despliegues, apply, borrados) deben ser solo de planificación ("read").'}
 - El "title" de fuera es un nombre corto para el objetivo completo (máximo 8 palabras).
 - Responde SOLO con JSON válido, sin texto adicional, con esta forma:
 {"title":"...","steps":[{"title":"...","description":"...","agent":"nombre","project":"carpeta o null","mode":"read|edit","depends_on":[]}]}`;

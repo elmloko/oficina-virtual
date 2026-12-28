@@ -21,9 +21,12 @@ const { openDb } = await import('./db.js');
 const { createApp } = await import('./index.js');
 
 const prompts = [];
+const argsOf = [];
 let planAgents = ['backend', 'security', 'docs'];
 let planMode = 'edit';
 let failAgent = null;
+let planProjects = null; // proyecto de cada paso (por defecto «proj»)
+const inside = []; // cuántas misiones estaban dentro del servidor al empezar cada ejecución
 const spawnFn = (cmd, args = []) => {
   const child = new EventEmitter();
   child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough();
@@ -31,14 +34,15 @@ const spawnFn = (cmd, args = []) => {
   child.stdin.on('data', (d) => { input += d; });
   child.kill = () => { child.stdout.end(); child.emit('close', 143); };
   child.stdin.on('end', () => setTimeout(() => {
-    prompts.push(input);
+    prompts.push(input); argsOf.push(args);
+    inside.push(app.db.listTasks().filter((t) => t.status === 'running' && t.project === 'srv:web').length);
     if (!input.includes('OBJETIVO:')) { // un paso del plan, no la planificación
       const agent = args[args.indexOf('--agent') + 1];
       const bad = agent === failAgent;
       child.stdout.write(JSON.stringify({ type: 'result', is_error: bad, result: bad ? 'se rompió' : input.includes('Eres quien consolida') ? 'informe final' : 'hecho', total_cost_usd: 0.01 }) + '\n');
       child.stdout.end(); child.emit('close', bad ? 1 : 0); return;
     }
-    const steps = planAgents.map((agent, i) => ({ title: `Paso ${i}`, agent, project: 'proj', mode: planMode, depends_on: [] }));
+    const steps = planAgents.map((agent, i) => ({ title: `Paso ${i}`, agent, project: planProjects ? planProjects[i] : 'proj', mode: planMode, depends_on: [] }));
     child.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ title: 'Título del plan', steps }), total_cost_usd: 0.01 }) + '\n');
     child.stdout.end(); child.emit('close', 0);
   }, 0));
@@ -48,7 +52,7 @@ const spawnFn = (cmd, args = []) => {
 let app, base;
 const waitFor = async (fn, ms = 3000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timeout'); };
 before(async () => {
-  app = createApp({ db: openDb(':memory:'), runnerOpts: { spawnFn } });
+  app = createApp({ db: openDb(':memory:'), runnerOpts: { spawnFn }, attachmentsDir: join(tmp, 'adjuntos') });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.server.address().port}`;
 });
@@ -88,6 +92,112 @@ test('objetivo con un solo texto: título automático, el coordinador recibe tod
   assert.ok(prompts.some((p) => p.includes('OBJETIVO:') && p.includes(text)));
   assert.equal(app.db.getTask(o.id).title, 'Título del plan');
   assert.equal(app.db.getTask(own.id).title, 'El mío');
+});
+
+test('misión en equipo: el proyecto y los adjuntos llegan al coordinador y a cada paso; un servidor no vale', async () => {
+  assert.equal((await call('POST', '/api/objectives', { description: 'Algo', project: 'srv:web' })).status, 400);
+  assert.equal((await call('POST', '/api/objectives', { description: 'Algo', project: 'no-existe' })).status, 400);
+  const o = (await call('POST', '/api/objectives', { description: 'Revisa el informe adjunto', project: 'proj', autorun: true })).body;
+  assert.equal(o.project, 'proj');
+  const up = await fetch(`${base}/api/tasks/${o.id}/attachments?name=informe.txt`, { method: 'POST', body: Buffer.from('datos') });
+  assert.equal(up.status, 201);
+  const from = prompts.length;
+  planMode = 'read';
+  await call('POST', `/api/tasks/${o.id}/run`, {});
+  await waitFor(() => { const k = app.db.children(o.id); return k.length === 3 && k.every((x) => x.status === 'review'); });
+  planMode = 'edit';
+  const mine = prompts.slice(from);
+  assert.equal(mine.length, 4); // el plan y sus tres pasos
+  for (const p of mine) assert.match(p, /«informe\.txt»/);
+  assert.match(mine[0], /eligió el proyecto «proj»/);
+  for (const a of argsOf.slice(from)) assert.ok(a.includes(join(tmp, 'adjuntos', String(o.id))));
+  prompts.length = argsOf.length = from; // que las demás pruebas no vean estos textos
+});
+
+test('misión en equipo: motor, modelo y revisores de las opciones avanzadas', async () => {
+  for (const bad of [{ engine: 'inventado' }, { model: 'mal modelo' }, { review: ['nadie'] }]) assert.equal((await call('POST', '/api/objectives', { description: 'Algo', ...bad })).status, 400);
+  const o = (await call('POST', '/api/objectives', { description: 'Mejora las guías', engine: 'claude', model: 'opus', review: ['security'], autorun: true })).body;
+  const from = prompts.length;
+  planMode = 'read';
+  await call('POST', `/api/tasks/${o.id}/run`, {});
+  await waitFor(() => { const k = app.db.children(o.id); return k.length === 4 && k.every((x) => x.status === 'review'); });
+  planMode = 'edit';
+  const kids = app.db.children(o.id);
+  const steps = kids.slice(0, 3); const rev = kids[3];
+  assert.ok(steps.every((s) => s.engine === 'claude' && s.model === 'opus' && !s.chain.length));
+  assert.deepEqual([rev.agent, rev.mode, rev.orch, rev.model], ['security', 'read', 'review', null]);
+  assert.deepEqual(rev.depends_on, steps.map((s) => s.id));
+  assert.ok(!argsOf[from].includes('opus')); // el plan no usa el modelo de los pasos
+  assert.equal(argsOf.slice(from).filter((a) => a.includes('opus')).length, 3);
+  const last = prompts.slice(from).find((p) => p.includes('Eres quien revisa'));
+  for (const s of steps) assert.ok(last.includes(`Resultado del paso previo #${s.id}`));
+  assert.equal(app.db.listTasks().filter((t) => t.review_of).length, 0); // una sola revisión, no una por paso
+  prompts.length = argsOf.length = from;
+});
+
+test('equipo en un servidor: por turnos, con lo que hizo el anterior, sin lanzarse solo y sin dar acceso a quien no toca', async () => {
+  assert.equal((await call('PUT', '/api/servers', { servers: [{ name: 'web', host: '10.0.0.5', user: 'deploy', env: 'prod' }] })).status, 200);
+  await call('PUT', '/api/orchestration', { mode: 'individual' });
+  planMode = 'read'; planProjects = ['srv:web', 'srv:web', null];
+  const from = prompts.length;
+  const o = (await call('POST', '/api/objectives', { description: 'Arregla la web', project: 'srv:web', review: ['security'], autorun: true })).body;
+  assert.equal((await call('POST', `/api/tasks/${o.id}/run`, {})).status, 202); // planificar no pide permiso: no entra al servidor
+  await waitFor(() => app.db.getTask(o.id).status === 'review');
+  assert.notEqual(app.db.getTask(o.id).mode, 'infra');
+  assert.ok(!argsOf[from].includes('--allowedTools')); // el coordinador no recibe la herramienta del servidor
+  assert.match(prompts[from], /servidor «web» \(prod\)/);
+  const [a, b, c, rev] = app.db.children(o.id);
+  assert.deepEqual([a, b, c, rev].map((s) => s.status), ['backlog', 'backlog', 'backlog', 'backlog']); // aunque pediste lanzarlo solo
+  assert.deepEqual([a, b, c, rev].map((s) => [s.project, s.mode]), [['srv:web', 'infra'], ['srv:web', 'infra'], [null, 'read'], [null, 'read']]);
+  assert.deepEqual(b.depends_on, [a.id]); // el plan no lo decía: lo pone la oficina
+  assert.equal((await call('POST', `/api/tasks/${o.id}/launch`, {})).body.needsConfirm, true);
+
+  // otra misión tuya está dentro del servidor: el equipo espera su turno
+  const solo = app.db.createTask({ title: 'Otra', agent: 'docs', project: 'srv:web', mode: 'infra' });
+  app.db.updateTask(solo.id, { status: 'running' });
+  await call('POST', `/api/tasks/${o.id}/launch`, { confirm: true });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual([a, b, c].map((s) => app.db.getTask(s.id).status), ['queued', 'queued', 'queued']);
+  assert.match(app.runner.snapshot().waiting.find((w) => w.id === c.id).reason, /en el equipo: va después de/);
+  assert.match(app.runner.snapshot().waiting.find((w) => w.id === a.id).reason, /espera su turno/);
+  app.db.updateTask(solo.id, { status: 'done' });
+  inside.length = 0;
+  app.runner.kick();
+  await waitFor(() => app.db.getTask(rev.id).status === 'review');
+  assert.equal(Math.max(...inside), 1); // nunca dos a la vez
+  const second = prompts.slice(from).find((p) => p.includes('POR TURNOS') && p.includes(`Resultado del paso previo #${a.id}`));
+  assert.match(second, /hecho/);
+
+  // si uno falla, el siguiente no entra
+  failAgent = 'backend';
+  const o2 = (await call('POST', '/api/objectives', { description: 'Otra vez', project: 'srv:web' })).body;
+  await call('POST', `/api/tasks/${o2.id}/run`, {});
+  await waitFor(() => app.db.getTask(o2.id).status === 'review');
+  await call('POST', `/api/tasks/${o2.id}/launch`, { confirm: true });
+  await waitFor(() => app.db.children(o2.id)[1].status === 'failed');
+  assert.match(app.db.children(o2.id)[1].error, /falló/);
+  assert.equal(app.db.children(o2.id)[1].started_at, null);
+  failAgent = null; planProjects = null; planMode = 'edit';
+  prompts.length = argsOf.length = from;
+});
+
+test('equipo: por turnos en todo; un fallo no frena a quien no lo necesita, y se entera', async () => {
+  planMode = 'read'; failAgent = 'backend';
+  const from = prompts.length; let most = 0;
+  const watch = setInterval(() => { most = Math.max(most, app.db.listTasks().filter((t) => t.parent_id && t.status === 'running').length); }, 1);
+  const o = (await call('POST', '/api/objectives', { description: 'Tres miradas', autorun: true })).body;
+  await call('POST', `/api/tasks/${o.id}/run`, {});
+  await waitFor(() => app.db.children(o.id).length === 3 && app.db.children(o.id)[2].status === 'review');
+  clearInterval(watch);
+  const [a, b, c] = app.db.children(o.id);
+  assert.ok(most <= 1);
+  assert.deepEqual([a.status, b.status, c.status], ['failed', 'review', 'review']);
+  assert.deepEqual(c.depends_on, []); // el plan no lo pedía: solo espera su turno
+  assert.ok(a.finished_at <= b.started_at && b.finished_at <= c.started_at);
+  const last = prompts.at(-1);
+  assert.ok(last.includes(`El paso #${a.id} (Paso 0) FALLÓ`) && last.includes(`Resultado del paso previo #${b.id}`) && last.includes('POR TURNOS'));
+  failAgent = null; planMode = 'edit';
+  prompts.length = argsOf.length = from;
 });
 
 test('personalizada: exige super agentes y el plan solo admite los suyos', async () => {

@@ -242,6 +242,45 @@ test('una misión de solo lectura no crea copias ni ramas', opts, async () => {
   db.raw.close();
 });
 
+test('equipo: cada paso continúa sobre los archivos del anterior y se aplican juntos', opts, async () => {
+  const db = openDb(':memory:');
+  const seen = [];
+  const f = editingClaude((cwd) => { seen.push({ cwd, team: existsSync(join(cwd, 'equipo.txt')) ? rd(join(cwd, 'equipo.txt')) : null }); if (cwd.startsWith(worktrees) && seen.length < 3) writeFileSync(join(cwd, 'equipo.txt'), `${seen.at(-1).team ?? ''}paso ${seen.length}\n`); });
+  const runner = createRunner(db, () => {}, { spawnFn: f.spawnFn, registry, deliverablesDir: null });
+  const obj = db.createTask({ title: 'Equipo', agent: 'backend', kind: 'objective' });
+  const base = 9000; // ids propios: la carpeta de copias es compartida con las demás pruebas
+  db.raw.prepare("INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'tasks')").run(base);
+  db.raw.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'tasks'").run(base);
+  const mk = (title, mode, prior) => { const t = db.createTask({ title, agent: 'backend', project: 'proj', mode, engine: 'claude', parent_id: obj.id }); db.updateTask(t.id, { step_opts: JSON.stringify({ after: prior }) }); return t.id; };
+  const a = mk('A', 'edit', []); const b = mk('B', 'edit', [a]); const c = mk('C', 'read', [a, b]);
+  for (const id of [a, b, c]) runner.enqueue(id);
+  await waitFor(() => db.getTask(c).status === 'review');
+  assert.deepEqual(seen.map((s) => s.team), [null, 'paso 1\n', 'paso 1\npaso 2\n']); // B ve lo de A; C, que solo lee, lo de los dos
+  assert.equal(seen[2].cwd, db.getTask(b).worktree);
+  assert.match((await runner.changes(b)).patch, /\+paso 2/);
+  assert.doesNotMatch((await runner.changes(b)).patch, /\+paso 1/); // cada paso enseña solo lo suyo
+  await assert.rejects(runner.discardChanges(a), /descarta primero/);
+  assert.equal((await runner.applyChanges(b)).ok, true);
+  assert.deepEqual([a, b].map((id) => db.getTask(id).change_state), ['applied', 'applied']);
+  assert.equal(rd(join(repoDir, 'equipo.txt')), 'paso 1\npaso 2\n');
+  assert.equal(G(repoDir, 'branch', '--list', 'oficina/m900*'), '');
+  G(repoDir, 'rm', '-q', 'equipo.txt'); G(repoDir, 'commit', '-q', '-m', 'limpieza');
+  db.raw.close();
+});
+
+test('equipo: el paso que revisa recibe los cambios de todos los pasos que editaron', opts, async () => {
+  const mk = (title) => app.db.createTask({ title, agent: 'backend', project: 'proj', mode: 'edit', engine: 'claude' });
+  const [a, b] = [mk('Paso A'), mk('Paso B')];
+  const rev = app.db.createTask({ title: 'Revisar', description: 'Revisa el trabajo conjunto', agent: 'reviewer', project: 'plano', engine: 'claude', orch: 'review', depends_on: [a.id, b.id] });
+  for (const t of [a, b]) await call('POST', `/api/tasks/${t.id}/run`, { confirm: true });
+  await call('POST', `/api/tasks/${rev.id}/run`, {});
+  await waitFor(() => app.db.getTask(rev.id).status === 'review');
+  const got = calls.find((c) => c.input.includes('Revisa el trabajo conjunto')).input;
+  for (const t of [a, b]) assert.ok(got.includes(`--- Cambios de la misión #${t.id} (rama oficina/m${t.id}) ---`));
+  assert.ok(got.includes('+DOS EDITADO') && got.includes('aún no están aplicados'));
+  for (const t of [a, b]) await call('POST', `/api/tasks/${t.id}/discard`, { confirm: true });
+});
+
 test('el revisor recibe el diff de la misión y lee el código en su copia aislada', opts, async () => {
   const t0 = (await call('POST', '/api/tasks', { title: 'Cambio revisable', agent: 'backend', project: 'proj', mode: 'edit', engine: 'claude', review: ['reviewer'] })).body;
   await call('POST', `/api/tasks/${t0.id}/run`, { confirm: true });

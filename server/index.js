@@ -256,7 +256,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
   async function purgeTask(id) {
     for (const c of db.allChildren(id)) await purgeTask(c.id);
     runner.cancel(id);
-    await runner.discardChanges(id).catch(() => {}); // sin cambios pendientes no hace nada
+    await runner.discardChanges(id, { force: true }).catch(() => {}); // sin cambios pendientes no hace nada
     const files = db.deliverables(id).length;
     db.deleteTask(id);
     await dropAttachments(id);
@@ -1092,15 +1092,27 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     }
     if (method === 'POST' && url.pathname === '/api/objectives') {
       const body = await readJson(req);
+      const vaulted = [];
+      for (const k of ['title', 'description']) if (typeof body[k] === 'string') { const g = guardSecrets(body[k]); body[k] = g.text; vaulted.push(...g.names); } // igual que en una misión: el agente nunca ve la clave
       if (body.title === undefined && typeof body.description === 'string') body.title = titleFrom(body.description); // un solo texto: el título sale de él
       if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Cuéntame qué quieres lograr' });
       const mode = db.orchestration();
       if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Modo personalizado sin super agentes: crea uno en Sistema → Orquestación o cambia de modo' });
-      const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });
-      if (body.autorun === true) db.updateTask(task.id, { autorun: 1 });
+      const project = body.project || null;
+      if (isServerRef(project) && !db.servers().some((s) => `srv:${s.name}` === project)) return send(res, 400, { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' });
+      if (project && !isServerRef(project) && !resolveProject(project)) return send(res, 400, { error: 'Proyecto fuera de htdocs o inexistente' });
+      // Opciones avanzadas: el motor y el modelo son para los pasos (el plan lo hace Claude); los revisores ven el trabajo de todos al final.
+      const engine = body.engine || 'auto'; const model = body.model || null;
+      if (!engineSet().has(engine)) return send(res, 400, { error: 'Motor inválido (¿falta la clave del proveedor o está desactivado?)' });
+      if (model != null && !MODEL_RE.test(model)) return send(res, 400, { error: 'Modelo inválido' });
+      const chain = parseChain(body.review, null);
+      if (chain.error) return send(res, 400, { error: chain.error });
+      const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', project, chain: chain.value, agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });
+      db.updateTask(task.id, { step_opts: JSON.stringify({ engine, model }), ...(body.autorun === true ? { autorun: 1 } : {}) });
       db.audit('objective.create', task.id, task.title);
       emit(task.id);
-      return send(res, 201, task);
+      for (const n of vaulted) runner.log(task.id, 'info', `🔑 Guardé ${n} en tus secretos: el agente solo ve ${placeholder(n)} y la oficina pone el valor al ejecutar.`);
+      return send(res, 201, vaulted.length ? { ...task, vaulted } : task);
     }
     if ((r = m(/^\/api\/tasks\/(\d+)$/))) {
       const id = Number(r[1]);
@@ -1176,7 +1188,6 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (!task) return send(res, 404, { error: 'No existe' });
       if (method === 'GET') return send(res, 200, db.attachments(id));
       if (method === 'POST') {
-        if (task.kind === 'objective') return send(res, 400, { error: 'Los objetivos no admiten adjuntos' });
         const have = db.attachments(id);
         if (have.length >= MAX_FILES_PER_TASK) return send(res, 409, { error: `Máximo ${MAX_FILES_PER_TASK} adjuntos por misión` });
         if (Number(req.headers['content-length']) > MAX_FILE_BYTES) { res.setHeader('Connection', 'close'); return send(res, 413, { error: `El archivo supera ${MAX_FILE_BYTES / 1024 / 1024} MB` }); }
@@ -1250,11 +1261,11 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       }
       if (r[2] === 'cancel' && method === 'POST') { runner.cancel(id); return send(res, 200, db.getTask(id)); }
       if (r[2] === 'launch' && method === 'POST') {
-        if (task.kind !== 'objective') return send(res, 400, { error: 'Solo los objetivos tienen plan' });
+        if (task.kind !== 'objective') return send(res, 400, { error: 'Solo las misiones en equipo tienen plan' });
         const body = await readJson(req);
         const steps = db.children(id).filter((c) => ['backlog', 'failed'].includes(c.status));
         if (!steps.length) return send(res, 409, { error: 'No hay pasos pendientes' });
-        if (steps.some(needsConfirm) && body.confirm !== true) return send(res, 409, { error: 'El plan incluye pasos que editan archivos: requiere confirmación', needsConfirm: true });
+        if (steps.some(needsConfirm) && body.confirm !== true) return send(res, 409, { error: 'El plan incluye pasos que editan archivos o entran a un servidor: requiere confirmación', needsConfirm: true });
         const errors = [];
         for (const s of steps) { try { runner.enqueue(s.id); } catch (e) { errors.push(`#${s.id}: ${e.message}`); } }
         db.audit('plan.launch', id, `${steps.length} pasos`);

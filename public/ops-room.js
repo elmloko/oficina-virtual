@@ -163,7 +163,7 @@ function bigWorkshop(ctx, room, hq, tasks, t, skin, spots) {
     spots.push({ x: cx - 65, y: top, w: 130, h: 106, agent: s.name });
   });
   if (list.length > 4) bigPlate(ctx, x + w - 44, y + 58, `+${list.length - 4} más`, '#e8eeff', 80);
-  if (shown.length <= 2 && load.objectives) bigPlate(ctx, x + w / 2, y + 250, `Repartiendo ${load.objectives} objetivo(s)`, '#e8eeff', w - 24);
+  if (shown.length <= 2 && load.objectives) bigPlate(ctx, x + w / 2, y + 250, `Repartiendo ${load.objectives} en equipo`, '#e8eeff', w - 24);
 }
 
 const officeOf = (hq) => OFFICES[hq.leader.id] ?? OFFICES.clasico;

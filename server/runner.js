@@ -13,7 +13,7 @@ import { route } from './router.js';
 import { chatModels, hasModel, pickDefault, listLmStudio } from './ollama-models.js';
 import { buildPlanPrompt, parsePlan, planTitle } from './coordinator.js';
 import { titleFrom } from './titles.js';
-import { parseOrchTag, buildSyncedPrompt, buildCustomPrompt, ensureConsolidation, listSuperAgents, stepContext, FINAL_STEP } from './orchestration.js';
+import { parseOrchTag, buildSyncedPrompt, buildCustomPrompt, ensureConsolidation, listSuperAgents, stepContext, FINAL_STEP, REVIEW_STEP } from './orchestration.js';
 import { chat, secretEnvNames } from './providers.js';
 import { noopLogger } from './logger.js';
 import { createVault } from './vault.js';
@@ -30,6 +30,7 @@ import { parseConsults, stripConsults, protocolPrompt, alreadyConsultedPrompt, c
 
 const DONE_STATES = new Set(['review', 'done']);
 const RESULT_CONTEXT_LIMIT = 6000;
+const TURN_CONTEXT_LIMIT = 2000; // de los pasos anteriores que no necesita directamente, basta lo principal
 const PERSONA_LIMIT = 12_000; // instrucciones del agente que se envían a los motores que no cargan su archivo
 const PERSONA_LIMIT_LOCAL = 4000; // los modelos de este equipo tienen poco contexto: que no desplace el encargo
 const CONVERSATION_TURNS = 12; // mensajes (agente + usuario) que se reenvían como contexto
@@ -114,7 +115,18 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     });
   }
 
-  /** null = lista para correr, 'wait' = faltan dependencias, string = motivo de fallo. */
+  // ---------- equipos: por turnos, cada paso continúa sobre lo que dejó el anterior ----------
+  const stepOpts = (task) => (task.parent_id && task.step_opts ? JSON.parse(task.step_opts) : {});
+  /** Pasos anteriores a los que espera por turno, aunque no los necesite: si uno falla, este sigue. */
+  const afterOf = (task) => stepOpts(task).after ?? [];
+  /** Todo lo que va antes de este paso: lo que necesita y lo que solo espera. */
+  const priorOf = (task) => [...new Set([...task.depends_on, ...afterOf(task)])].sort((a, b) => a - b);
+  /** El último paso anterior que terminó bien y dejó cambios sin aplicar en el mismo proyecto. */
+  const lastEdit = (task) => (task.parent_id ? priorOf(task).map((d) => db.getTask(d)).filter((d) => d && d.project === task.project && DONE_STATES.has(d.status) && d.change_state === 'pending' && d.worktree && existsSync(d.worktree)).at(-1) : null);
+  /** La carpeta de Documentos que ya abrió un paso anterior. */
+  const teamFolder = (task) => (task.parent_id ? priorOf(task).map((d) => db.getTask(d)).filter((d) => d?.workdir && isDocsRoot(d.project) && existsSync(d.workdir) && insideBase(d.workdir, docsRoot)).at(-1)?.workdir : null);
+
+  /** null = lista para correr, 'wait' = faltan dependencias o su turno, string = motivo de fallo. */
   function depState(task) {
     // El paso que consolida espera a todos, pero no cae porque uno falle: integra lo que sí salió.
     if (task.orch === FINAL_STEP) {
@@ -129,8 +141,15 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       if (['queued', 'running'].includes(dep.status)) return 'wait';
       if (!DONE_STATES.has(dep.status)) return `La dependencia #${depId} no se lanzó o fue cancelada`;
     }
-    return null;
+    return afterOf(task).some((d) => ['queued', 'running'].includes(db.getTask(d)?.status)) ? 'wait' : null;
   }
+
+  /**
+   * En un servidor, los pasos de un equipo van de uno en uno: no empiezan si otra misión ya está dentro, ni otra entra
+   * mientras trabaja un paso. Quien pausa para consultar a un colega
+   * conserva su turno (carry). Devuelve la misión que lo ocupa. (Dos misiones sueltas tuyas siguen sin esperarse.)
+   */
+  const serverBusy = (task) => (isServerRef(task.project) ? db.listTasks().find((t) => t.id !== task.id && (t.status === 'running' || (t.status === 'queued' && carry.has(t.id))) && t.project === task.project && infraLive(t) && (t.parent_id || task.parent_id)) : null);
 
   function pump() {
     if (paused) return;
@@ -147,7 +166,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
         i = -1; // los dependientes de este también deben fallar
         continue;
       }
-      if (dep === 'wait' || !hasRoom(w.engine)) continue;
+      if (dep === 'wait' || !hasRoom(w.engine) || serverBusy(task)) continue;
       waiting.splice(i--, 1);
       active[w.engine] = (active[w.engine] ?? 0) + 1;
       start(w).finally(() => { active[w.engine]--; procs.delete(w.id); timedOut.delete(w.id); consultEnded(w.id); pump(); });
@@ -161,7 +180,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     logger.info(`#${id} «${task.title.slice(0, 60)}» empezó (${task.agent} · ${engine})`);
     const timer = setTimeout(() => { timedOut.add(id); procs.get(id)?.kill(); }, db.settings().task_timeout_min * 60_000);
     try {
-      if (task.review_of) { const ctx = await reviewContext(task); if (ctx) extraPrompt.set(id, ctx); }
+      if (task.review_of || task.orch === REVIEW_STEP) { const ctx = await reviewContext(task); if (ctx) extraPrompt.set(id, ctx); }
       const out = engine === 'claude' ? await runClaude(task) : engine === 'ollama' ? await runOllama(task, model) : engine === 'codex' ? await runCodex(task) : await runProvider(task, engine);
       if (db.getTask(id).status !== 'running') { await afterCancel(id); return; } // cancelada
       if (canConsult(task) && (await beginConsults(task, out))) return; // espera a sus colegas; sigue «en misión» sin ocupar cupo
@@ -212,7 +231,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       log(id, 'info', `🤝 Pide ayuda a ${ask.agent}: ${ask.question.slice(0, 300)}`);
       let child = null;
       try {
-        child = db.createTask({ title: `🤝 ${task.agent} consulta a ${ask.agent}: ${ask.question}`.slice(0, 200), description: consultBrief(task, ask.question), project: task.project, agent: ask.agent, engine: 'auto', mode: 'read', consult_of: id });
+        child = db.createTask({ title: `🤝 ${task.agent} consulta a ${ask.agent}: ${ask.question}`.slice(0, 200), description: consultBrief(task, ask.question), project: task.parent_id && isServerRef(task.project) ? null : task.project, agent: ask.agent, engine: 'auto', mode: 'read', consult_of: id });
         db.audit('consult.create', id, `${task.agent} → ${ask.agent} (#${child.id})`);
         messageOut(db.linkMessage(request.id, child.id)); // la petición queda enlazada a la misión del colega
         emit(child.id);
@@ -277,6 +296,11 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     ...(agent === 'security' ? ['Presta atención especial al aislamiento entre tenants, a la validación de entradas y a posibles fugas de datos o secretos.'] : []),
   ].join('\n');
 
+  const teamReviewBrief = (agent) => [
+    `Revisa con criterio el trabajo conjunto de los pasos anteriores. Evalúa desde tu especialidad (${agent}).`,
+    'Responde en español con: 1) Veredicto: APROBAR o CAMBIOS NECESARIOS. 2) Hallazgos ordenados por gravedad (di en qué paso, y archivo y línea si aplica). 3) Qué corregirías. No modifiques archivos.',
+  ].join('\n');
+
   /** Lanza una misión de solo lectura por cada agente de la cadena. Solo la primera vez que la misión termina bien. */
   function spawnReviews(id) {
     const task = db.getTask(id);
@@ -297,13 +321,21 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
 
   /** Quien revisa una misión que editó archivos recibe su diff (el modo plan no puede ejecutar git). */
   async function reviewContext(task) {
-    const orig = db.getTask(task.review_of);
+    const ids = task.review_of ? [task.review_of] : task.depends_on; // en un equipo, los cambios de todos sus pasos
+    const limit = Math.floor(REVIEW_PATCH_LIMIT / ids.length);
+    const all = [];
+    for (const id of ids) all.push(await diffForReview(db.getTask(id), limit));
+    const text = all.filter(Boolean).join('\n\n');
+    return text && !task.review_of ? `${text}\n\n(Estos cambios aún no están aplicados en el proyecto original del usuario.)` : text;
+  }
+
+  async function diffForReview(orig, limit) {
     if (!orig?.worktree || orig.change_state !== 'pending' || !existsSync(orig.worktree)) return '';
     try {
       const c = await exclusive(() => gitwork.changes(orig.worktree, orig.base_sha)); // dos revisores no deben tocar el índice a la vez
       if (!c.files.length) return '';
       const list = c.files.map((f) => `${f.status} ${f.path} (+${f.additions} −${f.deletions})`).join('\n');
-      return `--- Cambios de la misión #${orig.id} (rama ${orig.branch}) ---\n${list}\n\n${c.patch.slice(0, REVIEW_PATCH_LIMIT)}${c.patch.length > REVIEW_PATCH_LIMIT ? '\n[diff recortado]' : ''}`;
+      return `--- Cambios de la misión #${orig.id} (rama ${orig.branch}) ---\n${list}\n\n${c.patch.slice(0, limit)}${c.patch.length > limit ? '\n[diff recortado]' : ''}`;
     } catch { return ''; }
   }
 
@@ -314,9 +346,11 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       return null;
     }
     if (task.worktree && existsSync(task.worktree)) return task.worktree;
-    const info = await gitwork.createWorktree({ repo, id: task.id, root: config.worktreesDir });
+    const prev = lastEdit(task); // en un equipo se parte de lo que dejó el paso anterior
+    const info = await gitwork.createWorktree({ repo, id: task.id, root: config.worktreesDir, ...(prev ? { from: prev.branch } : {}) });
+    if (prev) db.updateTask(task.id, { step_opts: JSON.stringify({ ...stepOpts(task), on: prev.id }) });
     db.updateTask(task.id, { branch: info.branch, worktree: info.path, base_sha: info.base, change_state: 'pending' });
-    log(task.id, 'info', `Trabajando en la rama ${info.branch}, en una copia aislada: tu proyecto no cambia hasta que apliques los cambios.`);
+    log(task.id, 'info', `Trabajando en la rama ${info.branch}, en una copia aislada: tu proyecto no cambia hasta que apliques los cambios.${prev ? ` Continúa sobre lo que dejó #${prev.id} (${prev.agent}).` : ''}`);
     return info.path;
   }
 
@@ -342,6 +376,12 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   // ---------- misiones en «Documentos»: una carpeta nueva por tema ----------
   /** Carpeta donde trabaja la misión: nueva (con el nombre del tema) si edita; sin carpeta si solo lee. */
   function docsFolder(task) {
+    const shared = teamFolder(task); // un equipo comparte carpeta
+    if (shared && !task.workdir) {
+      if (task.mode === 'edit' || task.mode === 'full') db.updateTask(task.id, { workdir: shared });
+      log(task.id, 'info', `📂 Continúa en la carpeta del equipo: ${shared}`);
+      return shared;
+    }
     if (task.mode !== 'edit' && task.mode !== 'full') {
       log(task.id, 'info', 'Documentos en solo lectura: no se crea carpeta. Marca «puede editar» para que guarde archivos.');
       return tmpdir();
@@ -392,7 +432,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       const w = written.get(id);
       const found = new Map(); // ruta → nombre para mostrar
       const add = (path, name) => { if (!isPrivate(name) && !found.has(path)) found.set(path, name); };
-      if (task.workdir && existsSync(task.workdir)) for (const f of listFiles(task.workdir, { max: 200 }).files) add(join(task.workdir, f), f);
+      if (task.workdir && existsSync(task.workdir)) for (const f of listFiles(task.workdir, { max: 200 }).files) if (teamFolder(task) !== task.workdir || changedSince(join(task.workdir, f), new Date(task.started_at).getTime() - 1000)) add(join(task.workdir, f), f); // en la carpeta del equipo, solo lo suyo
       for (const f of changed?.files ?? []) if (f.status === 'A' || (f.status === 'M' && isDocument(f.path))) add(join(changed.root, f.path), f.path);
       if (w && !changed && !task.workdir) {
         for (const p of w.paths) if (!isPrivate(p)) add(p, showName(p, w.cwd));
@@ -451,8 +491,19 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   const applyChanges = (id) => exclusive(async () => {
     const { t, repo } = pendingChanges(id);
     await gitwork.commitAll(t.worktree, `Misión #${id}: ${t.title}`);
+    // Un paso de equipo lleva dentro lo de los pasos sobre los que continúa: se aplican juntos (salvo lo que cambiara después).
+    const inside = [];
+    for (let p = db.getTask(stepOpts(t).on); p; p = db.getTask(stepOpts(p).on)) {
+      if (p.change_state === 'pending' && p.branch && !['queued', 'running'].includes(p.status) && await gitwork.includes(repo, t.branch, p.branch)) inside.push(p);
+    }
     const r = await gitwork.apply({ repo, branch: t.branch, message: `Misión #${id}: ${t.title}` });
     if (!r.ok) { log(id, 'error', r.message); return r; }
+    for (const p of inside) {
+      await gitwork.discard({ repo, wt: p.worktree, branch: p.branch });
+      patch(p.id, { change_state: 'applied', worktree: null, branch: null, status: 'done' });
+      log(p.id, 'info', `Cambios aplicados a tu proyecto junto con los de #${id}, que continuaba sobre ellos.`);
+      db.audit('task.apply', p.id, `${p.project} → ${r.branch} (con #${id})`);
+    }
     await gitwork.discard({ repo, wt: t.worktree, branch: t.branch });
     patch(id, { change_state: 'applied', worktree: null, branch: null, status: 'done' });
     log(id, 'info', `Cambios aplicados a tu proyecto (rama ${r.branch}).`);
@@ -461,8 +512,10 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return r;
   });
 
-  const discardChanges = (id) => exclusive(async () => {
+  const discardChanges = (id, { force = false } = {}) => exclusive(async () => {
     const { t, repo } = pendingChanges(id);
+    const next = !force && t.parent_id && db.children(t.parent_id).find((s) => s.change_state === 'pending' && stepOpts(s).on === id);
+    if (next) throw new Error(`El paso #${next.id} (${next.agent}) continúa sobre estos cambios y los lleva dentro: descarta primero los de #${next.id}`);
     await gitwork.discard({ repo, wt: t.worktree, branch: t.branch });
     patch(id, { change_state: 'discarded', worktree: null, branch: null });
     log(id, 'info', 'Cambios descartados: tu proyecto quedó como estaba.');
@@ -479,19 +532,37 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
   function createPlan(task, text) {
     const orch = parseOrchTag(task.orch);
     const allowed = orch.mode === 'custom' ? superRoster() : rosterOf(task);
-    let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set(registry.listProjects().map((p) => p.name)));
+    const server = isServerRef(task.project) ? task.project : null;
+    let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set([...registry.listProjects().map((p) => p.name), ...(server ? [server] : [])]));
     if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
     const title = planTitle(text);
     if (title && db.getTask(task.id)?.title === titleFrom(task.description)) { db.updateTask(task.id, { title }); emit(task.id); } // solo si el título era automático
+    const { engine = 'auto', model = null } = JSON.parse(task.step_opts || '{}'); // elegidos en «Opciones avanzadas»
     const ids = [];
+    const inServer = []; // pasos que entran al servidor: si uno falla, los siguientes no entran
+    const editing = new Map(); // proyecto -> pasos que lo editan: cada uno continúa sobre lo que dejó el anterior
     for (const [i, s] of steps.entries()) {
       const orchStep = orch.mode === 'synced' && steps.length > 1 && i === steps.length - 1 ? FINAL_STEP : null;
-      const child = db.createTask({ ...s, orch: orchStep, parent_id: task.id, depends_on: s.depends_on.map((i) => ids[i]) });
+      const enters = !!server && s.project === server && orchStep !== FINAL_STEP; // quien consolida solo lee resultados
+      const project = server ? (enters ? server : s.project === server ? null : s.project) : s.project ?? task.project;
+      const deps = [...new Set([...s.depends_on.map((i) => ids[i]), ...(enters ? inServer : []), ...(s.mode === 'edit' && !enters ? editing.get(project) ?? [] : [])])].sort((a, b) => a - b);
+      const child = db.createTask({ ...s, mode: enters ? 'infra' : s.mode, engine, model, project, orch: orchStep, parent_id: task.id, depends_on: deps });
+      db.updateTask(child.id, { step_opts: JSON.stringify({ after: ids.filter((x) => !deps.includes(x)) }) }); // por turnos: espera a todos los anteriores
+      if (enters) inServer.push(child.id);
+      else if (s.mode === 'edit') editing.set(project, [...(editing.get(project) ?? []), child.id]);
       ids.push(child.id);
       emit(child.id);
     }
-    const auto = !!task.autorun && steps.every((s) => s.mode === 'read'); // lo que edita siempre espera tu confirmación
-    log(task.id, 'info', `Plan creado: ${ids.length} pasos (#${ids.join(', #')}). ${auto ? 'Se lanza solo: ningún paso edita.' : 'Revísalo y lánzalo.'}`);
+    const work = [...ids];
+    for (const agent of task.chain) { // revisión automática: un paso final por revisor, que ve lo que hicieron todos
+      const rev = db.createTask({ title: `Revisar: ${db.getTask(task.id).title}`.slice(0, 200), description: teamReviewBrief(agent), project: server ? null : task.project, agent, engine: 'auto', mode: 'read', orch: REVIEW_STEP, parent_id: task.id, depends_on: work });
+      ids.push(rev.id);
+      emit(rev.id);
+    }
+    if (server) log(task.id, 'info', inServer.length ? `🖥 Entran al servidor de uno en uno, cada uno con lo que hizo el anterior: #${inServer.join(' → #')}.` : '⚠ Ningún paso del plan entra al servidor. Si hacía falta, pulsa «Replanificar».');
+    if (work.length > 1) log(task.id, 'info', 'El equipo trabaja por turnos: cada paso espera al anterior, recibe lo que hizo y continúa sobre sus archivos.');
+    const auto = !!task.autorun && !server && steps.every((s) => s.mode === 'read'); // lo que edita o entra a un servidor siempre espera tu confirmación
+    log(task.id, 'info', `Plan creado: ${ids.length} pasos (#${ids.join(', #')}). ${auto ? 'Se lanza solo: ningún paso edita.' : 'Revísalo y lánzalo.'}${engine !== 'auto' ? ` Motor de los pasos: ${engine}${model ? ` (${model})` : ''}.` : ''}`);
     db.audit('plan.created', task.id, `${ids.length} pasos`);
     if (auto) for (const id of ids) { try { enqueue(id); } catch (e) { log(task.id, 'error', `#${id} no se pudo lanzar: ${e.message}`); } }
   }
@@ -547,13 +618,20 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return lines.join('\n');
   }
 
+  /** Adjuntos que ve una misión: los suyos y, si es un paso de un equipo, también los de la misión en equipo. */
+  const attsFor = (task) => [...(task.parent_id ? db.attachments(task.parent_id) : []), ...db.attachments(task.id)];
+
   async function buildPrompt(task) {
     if (task.kind === 'objective') {
-      const objective = [task.title, task.description].filter(Boolean).join('\n');
+      const objective = [task.title, task.description,
+        task.project && !isServerRef(task.project) && `El usuario eligió el proyecto «${task.project}»: úsalo como "project" en los pasos que lean o cambien sus archivos.`,
+        await promptSection(attachmentsDir, db.attachments(task.id), task.engine)].filter(Boolean).join('\n');
       const orch = parseOrchTag(task.orch);
-      if (orch.mode === 'synced') return buildSyncedPrompt(objective, rosterOf(task), registry.listProjects(), orch.leader);
-      if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(), registry.listProjects());
-      return buildPlanPrompt(objective, rosterOf(task), registry.listProjects());
+      const server = isServerRef(task.project) ? db.servers().find((s) => `srv:${s.name}` === task.project) : null;
+      if (isServerRef(task.project) && !server) throw new Error('El servidor de destino ya no está registrado');
+      if (orch.mode === 'synced') return buildSyncedPrompt(objective, rosterOf(task), registry.listProjects(), orch.leader, server);
+      if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(), registry.listProjects(), server);
+      return buildPlanPrompt(objective, rosterOf(task), registry.listProjects(), server);
     }
     // El título es solo una etiqueta para identificar la misión; las instrucciones son la descripción.
     // (Sin descripción, el título es lo único que hay y se toma como la instrucción.)
@@ -563,10 +641,10 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       : [`INSTRUCCIONES (haz exactamente esto):\n${task.title}`];
     const objective = task.parent_id ? db.getTask(task.parent_id) : null;
     if (objective?.kind === 'objective') parts.push(stepContext(objective, task, db.children(objective.id)));
-    for (const depId of task.depends_on) {
+    for (const depId of priorOf(task)) {
       const dep = db.getTask(depId);
       if (dep?.status === 'failed') { parts.push(`--- El paso #${dep.id} (${dep.title}) FALLÓ: ${String(dep.error ?? '').slice(0, 300)} ---`); continue; }
-      if (dep?.result) parts.push(`--- Resultado del paso previo #${dep.id} (${dep.title}) ---\n${dep.result.slice(0, RESULT_CONTEXT_LIMIT)}`);
+      if (dep?.result) parts.push(`--- Resultado del paso previo #${dep.id} (${dep.title}) ---\n${dep.result.slice(0, task.depends_on.includes(depId) ? RESULT_CONTEXT_LIMIT : TURN_CONTEXT_LIMIT)}`);
     }
     const turns = db.events(task.id).filter((e) => e.kind === 'answer' || e.kind === 'user' || e.kind === 'consult').slice(-CONVERSATION_TURNS);
     if (turns.length) {
@@ -576,7 +654,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (isDocsRoot(task.project)) {
       const dir = db.getTask(task.id)?.workdir;
       parts.push(dir
-        ? `--- Carpeta de trabajo ---\nEstás dentro de una carpeta nueva creada para este tema (${dir}). Guarda ahí todos los archivos que se te pidan (informes, documentos, tablas…) con nombres claros en español y no salgas de esa carpeta.`
+        ? `--- Carpeta de trabajo ---\nEstás dentro de ${teamFolder(task) === dir ? 'la carpeta que comparte tu equipo, con lo que guardaron los pasos anteriores' : 'una carpeta nueva creada para este tema'} (${dir}). Guarda ahí todos los archivos que se te pidan (informes, documentos, tablas…) con nombres claros en español y no salgas de esa carpeta.`
         : '--- Modo solo lectura ---\nNo puedes guardar archivos: entrega el contenido completo en tu respuesta.');
     }
     if (task.schedule_id) parts.push('Esta misión es una ejecución de una rutina que la oficina ya tiene programada: haz el trabajo ahora, una sola vez, y no programes nada.');
@@ -587,11 +665,11 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     if (canConsult(task)) parts.push(hasConsulted(task.id) ? alreadyConsultedPrompt : protocolPrompt(rosterOf(task).map((a) => a.name), task.agent));
     if (extraPrompt.get(task.id)) parts.push(extraPrompt.get(task.id));
     if (deliverablesDir && task.kind !== 'objective') {
-      for (const depId of [...new Set([...task.depends_on, ...(task.review_of ? [task.review_of] : [])])]) parts.push(await deliveredSection(deliverablesDir, db.deliverables(depId), `Archivos que entregó la misión #${depId}`));
+      for (const depId of [...new Set([...priorOf(task), ...(task.review_of ? [task.review_of] : [])])]) parts.push(await deliveredSection(deliverablesDir, db.deliverables(depId), `Archivos que entregó la misión #${depId}`));
       parts.push(await deliveredSection(deliverablesDir, db.deliverables(task.id), 'Archivos que ya entregaste (si te piden cambios, entrega el archivo completo con el mismo nombre)'));
       if (!task.consult_of && !task.review_of) parts.push(deliveryPrompt(task.mode === 'edit' || task.mode === 'full'), media?.promptFor(task));
     }
-    const files = await promptSection(attachmentsDir, db.attachments(task.id), task.engine);
+    const files = await promptSection(attachmentsDir, attsFor(task), task.engine);
     if (files) parts.push(files);
     return parts.filter(Boolean).join('\n\n');
   }
@@ -603,6 +681,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     let cwd = repo ?? (task.mode === 'full' ? homedir() : process.cwd());
     if (isDocsRoot(task.project)) cwd = docsFolder(task);
     else if (task.mode === 'edit' && repo) cwd = (await prepareWorktree(task, repo)) ?? cwd; // aislada si el proyecto es un repo git
+    else if (repo) cwd = lastEdit(task)?.worktree ?? cwd; // un paso que solo lee ve el proyecto como lo dejó su equipo
     const orig = task.review_of ? db.getTask(task.review_of) : null;
     if (orig?.worktree && orig.change_state === 'pending' && existsSync(orig.worktree)) cwd = orig.worktree; // el revisor lee el código ya modificado
     if (db.getTask(task.id).status !== 'running') throw new Error('Cancelada'); // cancelada mientras se preparaba la copia
@@ -632,8 +711,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     const env = childEnv();
     if (live) Object.assign(env, { OFICINA_URL: officeUrl(), OFICINA_TASK: String(task.id), OFICINA_TOKEN: issueInfraToken(task) });
     if (task.kind !== 'objective') args.push('--agent', task.agent);
-    if (task.kind !== 'objective' && db.attachments(task.id).length) args.push('--add-dir', dirFor(attachmentsDir, task.id)); // para que pueda leer los adjuntos
-    if (deliverablesDir && task.kind !== 'objective') for (const d of [task.id, ...task.depends_on, ...(task.review_of ? [task.review_of] : [])]) if (db.deliverables(d).length) args.push('--add-dir', dirFor(deliverablesDir, d)); // y los archivos ya entregados
+    for (const id of new Set(attsFor(task).map((a) => a.task_id))) args.push('--add-dir', dirFor(attachmentsDir, id)); // para que pueda leer los adjuntos
+    if (deliverablesDir && task.kind !== 'objective') for (const d of [task.id, ...priorOf(task), ...(task.review_of ? [task.review_of] : [])]) if (db.deliverables(d).length) args.push('--add-dir', dirFor(deliverablesDir, d)); // y los archivos ya entregados
     const model = task.model || db.engineModels().claude; // la elección de la misión manda; si no, la del motor; si no, el de tu sesión
     if (model) args.push('--model', model);
     const { task_budget_usd: cap } = db.settings();
@@ -904,7 +983,12 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       const t = db.getTask(w.id);
       if (!t) return 'ya no existe';
       if (paused) return 'cola en pausa';
-      if (depState(t) === 'wait') return 'espera sus dependencias';
+      if (depState(t) === 'wait') {
+        const first = priorOf(t).map((d) => db.getTask(d)).find((d) => ['queued', 'running'].includes(d?.status));
+        return t.parent_id && first ? `espera su turno en el equipo: va después de #${first.id} (${first.agent})` : 'espera sus dependencias';
+      }
+      const busy = serverBusy(db.getTask(w.id));
+      if (busy) return `espera su turno: #${busy.id} (${busy.agent}) está trabajando en el servidor`;
       return hasRoom(w.engine) ? 'por iniciar' : `límite de concurrencia (${w.engine} ${active[w.engine] ?? 0}/${limitOf(w.engine)})`;
     };
     return {

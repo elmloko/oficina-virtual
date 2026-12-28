@@ -16,7 +16,6 @@
         <button id="approvals-btn" class="danger" hidden title="Un agente espera tu permiso para ejecutar algo en un servidor">⏸ permisos</button>
         <button id="meet-btn" title="Abre otra pestaña que escucha tu reunión y anota quién dice qué">🎙 Reunión</button>
         <button id="routine-btn" title="Programa un trabajo que se repite solo">⏱ Nueva rutina</button>
-        <button id="obj-btn">★ Nuevo objetivo</button>
         <button id="new-btn" class="primary">+ Nueva misión</button>
         <button id="fs-btn" type="button" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa (F11 o Esc para salir)">⛶</button>
       </div>
@@ -177,7 +176,7 @@
         <div id="ag-preview"></div>
         <div id="ag-list"></div></article>
       <article class="card-sys wide" id="card-orch" data-g="orquestacion"><h2>Modo de orquestación</h2>
-        <p class="hint">Define cómo se reparte el trabajo cuando creas un <b>objetivo</b> (las misiones sueltas a un agente funcionan igual en todos los modos).</p>
+        <p class="hint">Define cómo se reparte el trabajo cuando una misión la hace <b>un equipo</b> (las de un solo agente funcionan igual en todos los modos).</p>
         <p class="orch-error" id="orch-error" role="alert" hidden></p>
         <div id="orch-modes" class="orch-modes" role="radiogroup" aria-label="Modo de orquestación">
           <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="individual">
@@ -185,11 +184,11 @@
           <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="synced">
             <b>Sincronizada</b><em>Tú → líder → todos los agentes → 1 resultado</em><span>El personaje principal del mapa centraliza todo, reparte las tareas y entrega un resultado único.</span><i class="orch-use">Usar este modo</i></button>
           <button type="button" class="orch-card" role="radio" aria-checked="false" data-orch="custom">
-            <b>Personalizada</b><em>Varios agentes → super agente → tareas</em><span>Juntas personalidades en super agentes por tema y los objetivos se reparten solo entre ellos.</span><i class="orch-use">Usar este modo</i></button>
+            <b>Personalizada</b><em>Varios agentes → super agente → tareas</em><span>Juntas personalidades en super agentes por tema y las misiones en equipo se reparten solo entre ellos.</span><i class="orch-use">Usar este modo</i></button>
         </div>
         <div id="orch-leader" class="orch-leader" hidden><canvas width="16" height="22" aria-hidden="true"></canvas><div><b></b><span></span></div></div>
         <p class="hint" id="orch-note"></p>
-        <button type="button" id="orch-go" class="primary">★ Nuevo objetivo con este modo</button></article>
+        <button type="button" id="orch-go" class="primary">👥 Nueva misión en equipo con este modo</button></article>
       <article class="card-sys wide" id="card-supers" data-g="orquestacion"><h2>Super agentes <span id="sup-count" class="muted"></span></h2>
         <p class="hint">Un super agente junta varias personalidades para un tema. Elige una plantilla o ármalo a tu gusto: se guarda como un agente más y es quien trabaja en el modo <b>Personalizada</b>.</p>
         <div id="sup-templates" class="sup-templates" aria-label="Plantillas rápidas"></div>
@@ -291,12 +290,23 @@
       <div class="modal-head"><h2 id="new-title">Nueva misión</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
       <div class="modal-body">
         <label>¿Qué quieres lograr? <small class="muted">(cuéntalo con tus palabras; el título se pone solo)</small> <textarea name="description" rows="7" required autofocus placeholder="Ej.: Quiero revisar los contenedores del servidor porque la web va lenta desde ayer. Dime cuál consume más y qué harías."></textarea></label>
+        <fieldset class="crew">
+          <legend>¿Quién lo hace?</legend>
+          <label><input type="radio" name="crew" value="solo" checked><span><b>👤 Un agente</b><small>Lo resuelve uno solo. Más rápido y barato.</small></span></label>
+          <label><input type="radio" name="crew" value="team"><span><b>👥 Un equipo</b><small>Se divide en pasos entre varios agentes. Para trabajos grandes.</small></span></label>
+        </fieldset>
         <input type="hidden" name="agent" value="auto">
-        <div id="who" class="who-box" aria-live="polite"></div>
+        <div data-for="solo"><div id="who" class="who-box" aria-live="polite"></div></div>
+        <div data-for="team">
+          <p class="orch-current" id="obj-orch"></p>
+          <p class="hint">Primero sale un plan con los pasos y quién hace cada uno. Trabajan <b>por turnos</b>: cada agente espera al anterior, lee lo que hizo y continúa sobre sus archivos. Si algún paso edita archivos, no arranca hasta que lo confirmas.</p>
+          <label class="obj-auto"><input type="checkbox" name="autorun" checked> Lanzar el plan automáticamente si ningún paso edita archivos (gasta presupuesto sin preguntarte)</label>
+          <p class="mode-hint" id="team-srv" hidden>🖥 En el servidor entran <b>de uno en uno</b>: cada agente espera al anterior y lee lo que hizo antes de tocar nada. Si uno falla, los siguientes no siguen. Siempre ves el plan y lo lanzas tú, y lo fuerte (borrar, reiniciar, instalar…) te lo pregunta. Los revisores no entran al servidor.</p>
+        </div>
         <div id="new-files" class="files-field"></div>
         <div class="grid2">
           <label>¿Dónde? <select name="project"><option value="">(sin proyecto)</option></select></label>
-          <label>¿Qué puede hacer?
+          <label data-for="solo">¿Qué puede hacer?
             <select name="mode">
               <optgroup label="No cambian nada · con cualquier motor">
                 <option value="read" data-desc="Diagnóstico con evidencia, plan numerado, riesgos y una recomendación final.">Analizar y proponer un plan</option>
@@ -346,26 +356,32 @@
             </select>
           </label>
         </div>
+        <div data-for="solo">
         <p class="hint" id="mode-desc"></p>
+        </div>
         <details id="new-adv" class="adv">
           <summary>Opciones avanzadas <span id="adv-sum" class="muted"></span></summary>
           <div class="grid2">
-            <label>Motor <select name="engine"></select></label>
+            <label><span data-for="solo">Motor</span><span data-for="team">Motor de los pasos</span> <select name="engine"></select></label>
             <label id="model-row" hidden>Modelo (opcional)
               <input name="model" placeholder="" autocomplete="off" maxlength="100">
               <select name="model_pick" hidden></select>
             </label>
           </div>
           <p class="hint" id="engine-hint" hidden></p>
+          <p class="hint" data-for="team">Todos los pasos usan este motor. El plan lo hace siempre Claude Code. Después puedes cambiarlo paso a paso.</p>
           <fieldset id="review-set" hidden>
             <legend>Revisión automática al terminar</legend>
             <div id="review-opts"></div>
-            <p class="hint">Estos agentes revisan el trabajo por su cuenta (solo lectura, con el diff si hubo cambios) y te avisan de su veredicto.</p>
+            <p class="hint" data-for="team">Al final, cada uno revisa el trabajo de todo el equipo (solo lectura, con los cambios de archivos). Aparecen como últimos pasos del plan.</p>
+            <p class="hint" data-for="solo">Estos agentes revisan el trabajo por su cuenta (solo lectura, con el diff si hubo cambios) y te avisan de su veredicto.</p>
           </fieldset>
         </details>
+        <div data-for="solo">
         <p class="hint" id="infra-hint" hidden>🖥 Modo infraestructura: con un servidor de destino, el agente opera el servidor por SSH. Lo de solo lectura corre solo; <b>lo fuerte</b> (borrar, reiniciar, instalar, permisos, firewall, escribir archivos…) <b>te lo pregunta</b> antes, y en producción también los cambios leves. Funciona con cualquier motor; sin servidor de destino solo te entrega un plan con comandos.</p>
         <p class="mode-hint" id="full-hint" hidden>⚡ Control total: el agente (con cualquier motor) lee, escribe, ejecuta comandos e instala lo que haga falta en este equipo <b>sin preguntarte a mitad de camino</b>. Trabaja directo sobre los archivos (sin copia aislada); hace copia antes de cambiar algo y al final te dice cómo deshacerlo. Sin proyecto, trabaja desde tu carpeta de usuario. Tu protección contra lo catastrófico (guard) sigue activa.</p>
         <p class="mode-hint" id="mode-hint" hidden>⚠ Este modo puede modificar archivos del proyecto. Te pediremos confirmación antes de ejecutar.</p>
+        </div>
         <p class="form-error error" role="alert"></p>
       </div>
       <div class="modal-foot">
@@ -375,24 +391,6 @@
       </div>
     </form>
   </dialog>
-
-  <dialog id="obj-dialog" aria-labelledby="obj-title">
-    <form id="obj-form" method="dialog">
-      <div class="modal-head"><h2 id="obj-title">Nuevo objetivo</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
-      <div class="modal-body">
-        <p class="orch-current" id="obj-orch"></p>
-        <p class="hint">El coordinador lo dividirá en pasos y los asignará a los agentes (según el modo de Sistema → Orquestación: individual, líder del mapa o super agentes). Si algún paso edita archivos, tú confirmas antes de lanzarlo.</p>
-        <label>¿Qué quieres lograr? <small class="muted">(cuéntalo con tus palabras; el título se pone solo)</small> <textarea name="description" rows="7" required autofocus placeholder="Ej.: Quiero auditar y mejorar el módulo de guías de syspaqueteria: que cargue más rápido y no se dupliquen guías. No toques los reportes."></textarea></label>
-        <label class="obj-auto"><input type="checkbox" name="autorun" checked> Lanzar el plan automáticamente si ningún paso edita archivos (gasta presupuesto sin preguntarte)</label>
-        <p class="form-error error" role="alert"></p>
-      </div>
-      <div class="modal-foot">
-        <button type="button" data-close>Cancelar</button>
-        <button type="submit" class="primary">Crear y planificar</button>
-      </div>
-    </form>
-  </dialog>
-
 
   <dialog id="routine-dialog" aria-labelledby="routine-title">
     <form id="routine-form" method="dialog">

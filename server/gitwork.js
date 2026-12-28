@@ -30,12 +30,12 @@ export async function canIsolate(repo) {
   try { return (await git(repo, ['rev-parse', '--verify', 'HEAD'])).code === 0; } catch { return false; }
 }
 
-/** Crea (o reutiliza) la copia aislada de la misión. Devuelve { path, branch, base, reused }. */
-export async function createWorktree({ repo, id, root }) {
+/** Crea (o reutiliza) la copia aislada de la misión, desde tu rama actual o desde `from` (la rama del paso anterior de un equipo). Devuelve { path, branch, base, reused }. */
+export async function createWorktree({ repo, id, root, from = 'HEAD' }) {
   const path = join(root, String(Number(id)));
   const branch = branchFor(id);
   if (existsSync(path)) return { path, branch, base: await ok(path, ['merge-base', 'HEAD', branch]).catch(() => null), reused: true };
-  const base = await ok(repo, ['rev-parse', 'HEAD']);
+  const base = await ok(repo, ['rev-parse', from]);
   await git(repo, ['worktree', 'prune']);
   let r = await git(repo, ['worktree', 'add', '-b', branch, path, base]);
   if (r.code !== 0) r = await git(repo, ['worktree', 'add', path, branch]); // la rama quedó de un intento anterior
@@ -76,6 +76,9 @@ export async function changes(wt, base) {
   const truncated = patch.length > PATCH_LIMIT;
   return { files, patch: truncated ? patch.slice(0, PATCH_LIMIT) : patch, truncated };
 }
+
+/** ¿La rama `branch` ya incluye todo lo de `other`? */
+export const includes = async (repo, branch, other) => (await git(repo, ['merge-base', '--is-ancestor', other, branch])).code === 0;
 
 /** Une la rama de la misión al proyecto real. Rechaza si hay cambios sin guardar; ante conflicto deshace el merge. */
 export async function apply({ repo, branch, message }) {

@@ -8,7 +8,7 @@ Oficina 2D pixel-art (tema Star Wars, arte original) para asignar tareas a los a
 
 - **Oficina**: cada agente en su sala; trabajando / en cola / por revisar / falló. Clic = ver misión o asignarle una.
 - **Tablero**: kanban global (arrastra entre Hangar / Por revisar / Completadas).
-- **Objetivos**: el coordinador (Claude) divide un objetivo en pasos con dependencias; revisas el plan y lo lanzas.
+- **Un agente o un equipo**: todo se pide en «Nueva misión». Con «Un equipo», el coordinador (Claude) la divide en pasos con dependencias; revisas el plan y lo lanzas. El proyecto y los adjuntos que pongas llegan al coordinador y a cada paso. (En la API sigue siendo `/api/objectives`.)
 - **Rutinas**: propias (escribes qué hay que hacer; el nombre y el agente se ponen solos) o desde plantillas. Aparte eliges cuándo: todos los días, de lunes a viernes, los días que marques o cada cierto tiempo, y se cambia después con «Horario»; siempre solo lectura, incluido el informe operativo sobre los Excel de `@Descargas`. Solo corren con el servidor encendido.
 - **Carpetas extra** (`EXTRA_ROOTS`): fuera de htdocs, siempre solo lectura, visibles como `@Nombre`.
 - **Uso**: misiones por agente y por día, auditoría. La interfaz ya no muestra dinero: con suscripción de Claude Code el «costo» era solo una cifra de referencia. Los topes de seguridad (diario y por tarea, en Sistema → Ajustes) siguen frenando por dentro.
@@ -51,7 +51,7 @@ Al tocar un avatar se abre su panel: misión actual con registro en vivo, **últ
 
 - Cada ejecución es independiente (`--no-session-persistence`): la conversación viaja en el prompt (respuesta anterior del agente + mensaje del usuario, últimos 12 mensajes), por eso funciona igual con Claude, Ollama y proveedores en internet. No hay sesión viva a la que inyectar texto: mientras una misión corre, la respuesta se habilita cuando termina.
 - Si la misión edita archivos, pide la misma confirmación que al ejecutarla. Respetan los mismos topes de presupuesto, cola y modo de solo lectura de infraestructura.
-- No aplica a objetivos (planes); sí a los pasos.
+- No aplica a las misiones en equipo (planes); sí a sus pasos.
 - **Detener y editar:** mientras el agente trabaja en una respuesta, la ✕ de «Ahora» la detiene y la **deshace**: la misión vuelve a su estado anterior (con su resultado previo) y tu mensaje reaparece en el campo para corregirlo y reenviarlo; el mensaje equivocado nunca llega al agente. Cancelar una ejecución normal (no una respuesta) la devuelve al Hangar como antes. Lo que ya gastó la ejecución cancelada no se suma (no hay costo parcial); al completar una respuesta, su costo se suma al de la misión.
 
 ## Avisos y bandeja de atención
@@ -78,6 +78,12 @@ Al crear una misión puedes marcar **revisores** (`reviewer`, `security`, `teste
 - Su veredicto llega a la bandeja de atención y se enlaza desde el panel de la misión original («Revisiones automáticas»).
 - Se lanzan **una sola vez** (responder o reintentar después no las repite) y solo si la misión original terminó bien. Un revisor que no pueda lanzarse (p. ej. presupuesto diario agotado) deja un aviso en el registro pero nunca marca fallida a la misión original.
 - Máximo 4 revisores, sin repetir y sin el propio autor. Cada revisión cuenta para el presupuesto diario.
+
+**En equipo**, las «Opciones avanzadas» valen para todos: el motor y el modelo los usan los pasos (el plan lo hace siempre Claude Code) y cada revisor entra como paso final del plan, con el resultado y los cambios de todos los pasos. Si un paso falla, no se revisa.
+
+**Por turnos**: en un equipo los pasos corren **de uno en uno**, en el orden del plan. Cada agente recibe lo que hicieron los anteriores (completo si lo necesita, lo principal si no) y ve sus archivos: el que edita parte de la rama del paso anterior, el que solo lee mira esa copia y, en Documentos, comparten carpeta. Si un paso falla no siguen los que lo necesitan ni los que editan el mismo proyecto; los demás continúan sabiendo que falló. Al aplicar los cambios de un paso entran también los de los pasos sobre los que continúa, así que basta con aplicar el último. Los revisores del final pueden ir a la vez, porque no cambian nada.
+
+**En equipo sobre un servidor**: los pasos que entran al servidor van **de uno en uno**; cada uno espera a los anteriores y recibe lo que hicieron, y si uno falla los siguientes no siguen. Mientras un paso trabaja, ninguna otra misión entra a ese servidor. El plan nunca se lanza solo, los permisos por comando son los de siempre, y ni el coordinador, ni los revisores, ni los colegas consultados tienen acceso al servidor.
 
 ## Buscar, exportar y métricas
 
@@ -148,7 +154,7 @@ No implementado a propósito: abrir la propia oficina desde fuera de casa. Exigi
 ## Agente automático y pantalla completa
 
 - **Cambiar el título**: ✎ en el panel de la misión, también después de lanzarla (las instrucciones no cambian).
-- **Un solo texto**: en «Nueva misión» y «Nuevo objetivo» cuentas qué quieres lograr y el título se pone solo. Sale al instante de tu primera frase (en local); si además se consulta a Claude para elegir agente o para planificar el objetivo, se usa el nombre corto que él proponga, sin llamadas extra. Por la API, `title` sigue siendo válido y, si lo envías, se respeta.
+- **Un solo texto**: en «Nueva misión» cuentas qué quieres lograr y el título se pone solo. Sale al instante de tu primera frase (en local); si además se consulta a Claude para elegir agente o para planificar el trabajo del equipo, se usa el nombre corto que él proponga, sin llamadas extra. Por la API, `title` sigue siendo válido y, si lo envías, se respeta.
 - **Nueva misión**: el agente por defecto es «🤖 Automático». Primero se decide en local por palabras clave y descripciones (instantáneo y gratis); si hay duda se consulta a Claude (modelo rápido, ~20-30 s, el botón muestra «Procesando…»); solo si ningún agente existente encaja se **crea uno nuevo** (archivo `.md` en la carpeta de agentes, nombre validado, **solo lectura** salvo que la misión edite, sin pisar agentes existentes). Si falla la consulta, se usa la mejor coincidencia local o el agente general `claude`. La decisión queda en el registro de la misión y en la auditoría. Si eliges tú un agente, se respeta. Desde Telegram: `/nueva auto [@proyecto]: título`.
 - **Pantalla**: la oficina se escala para que todo el mapa y sus ocho salas quepan en la ventana sin scroll (proporción ~2.2:1); el resto de pestañas se desplazan dentro de su propia área.
 

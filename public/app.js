@@ -459,7 +459,7 @@ function card(t) {
   const c = el('article', { className: `card ${t.status}`, draggable: true, tabIndex: 0 });
   const meta = el('div', { className: 'm' },
     t.kind === 'objective'
-      ? el('span', { textContent: t.orch ? '★ objetivo · ' + coordName(t) : '★ objetivo' })
+      ? el('span', { textContent: t.orch ? '👥 en equipo · ' + coordName(t) : '👥 en equipo' })
       : el('span', { className: 'agent-label' }, agentPortrait(t.agent), t.agent),
     el('span', { textContent: t.project ? `📁 ${t.project}` : 'sin proyecto' }),
     el('span', { className: 'tag', textContent: t.used_model ? `${t.engine} · ${t.used_model}` : t.engine }),
@@ -520,7 +520,7 @@ function renameTask(id) {
 function instructionBlocks(t) {
   const block = (label, text) => el('div', {}, el('h4', { textContent: label }), el('div', { className: 'it', textContent: text }));
   const desc = t.description?.trim();
-  if (t.kind === 'objective') return [block('Objetivo', t.title), ...(desc ? [block('Lo que pediste', desc)] : [])];
+  if (t.kind === 'objective') return [block('Misión en equipo', t.title), ...(desc ? [block('Lo que pediste', desc)] : [])];
   return desc ? [block('Instrucciones (lo que hace el agente)', desc), block('Título (solo etiqueta)', t.title)] : [block('Instrucciones (sin descripción: se usa el título)', t.title)];
 }
 
@@ -575,7 +575,7 @@ function drawer(t) {
     const pending = kids.some((k) => ['backlog', 'failed'].includes(k.status));
     const launch = el('button', { className: 'primary', textContent: 'Lanzar plan', disabled: !pending });
     launch.onclick = guard(async () => {
-      const r = await withConfirm(`/api/tasks/${t.id}/launch`, 'El plan incluye pasos que pueden editar archivos. ¿Lanzarlo?');
+      const r = await withConfirm(`/api/tasks/${t.id}/launch`, 'El plan incluye pasos que pueden editar archivos o entrar a un servidor (lo fuerte te lo preguntará antes). ¿Lanzarlo?');
       if (r?.errors?.length) toast(r.errors.join(' · '));
     });
     act.append(launch);
@@ -755,9 +755,11 @@ function changesBlock(t) {
     view.replaceChildren(el('div', { className: 'muted', textContent: 'Cargando…' }));
     renderChanges(view, await api(`/api/tasks/${t.id}/changes`));
   });
+  const on = t.parent_id ? state.tasks.get(JSON.parse(t.step_opts || '{}').on) : null; // en un equipo, el paso sobre cuyos cambios continúa
+  const carries = on?.change_state === 'pending' ? ` Continúa sobre #${on.id}: al aplicarlos entran también los cambios de los pasos anteriores.` : '';
   const apply = el('button', { type: 'button', className: 'primary', textContent: 'Aplicar a mi proyecto', disabled: busy });
   apply.onclick = guard(async () => {
-    if (!(await confirmDialog('Aplicar cambios', `Se unirá la rama ${t.branch} a la rama actual de «${t.project}» (merge). Tu proyecto no debe tener cambios sin guardar. ¿Continuar?`))) return;
+    if (!(await confirmDialog('Aplicar cambios', `Se unirá la rama ${t.branch} a la rama actual de «${t.project}» (merge). Tu proyecto no debe tener cambios sin guardar.${carries} ¿Continuar?`))) return;
     await post(`/api/tasks/${t.id}/apply`, { confirm: true });
     toast('Cambios aplicados a tu proyecto', false);
   });
@@ -769,7 +771,7 @@ function changesBlock(t) {
   });
   box.append(
     el('h3', { textContent: 'Cambios en archivos' }),
-    el('div', { className: 'muted', textContent: `Rama ${t.branch} · copia aislada: «${t.project}» no cambia hasta que los apliques.` }),
+    el('div', { className: 'muted', textContent: `Rama ${t.branch} · copia aislada: «${t.project}» no cambia hasta que los apliques.${carries}` }),
     el('div', { className: 'attn-actions' }, show, apply, drop), view);
   return box;
 }
@@ -841,7 +843,7 @@ async function loadAtts(id) {
 
 function renderAtts(t) {
   const box = $('#d-atts');
-  if (!t || t.kind === 'objective') { box.replaceChildren(); box.dataset.sig = ''; return; }
+  if (!t) { box.replaceChildren(); box.dataset.sig = ''; return; }
   const list = attsCache.get(t.id) ?? [];
   const sig = JSON.stringify([t.id, list.map((a) => a.id)]);
   if (box.dataset.sig === sig) return;
@@ -1224,7 +1226,7 @@ function wireDialog(dialogSel, formSel, submit) {
   return (setup) => { f.querySelector('.form-error').textContent = ''; setup?.(f); d.showModal(); };
 }
 
-let openTaskDialog, openObjDialog, openRoutineDialog, editRoutine;
+let openTaskDialog, openTeamDialog, openRoutineDialog, editRoutine;
 const newFiles = [];
 
 function setupForms() {
@@ -1235,29 +1237,28 @@ function setupForms() {
   $('#new-dialog').addEventListener('close', () => newPicker.clear());
   openTaskDialog = wireDialog('#new-dialog', '#new-form', async (f) => {
     const fd = new FormData(f);
-    const body = { ...Object.fromEntries(fd), review: fd.getAll('review') };
+    const { crew, autorun, ...fields } = Object.fromEntries(fd);
+    const team = crew === 'team'; // un equipo: el coordinador lo divide en pasos (en la API, un «objetivo»)
+    const { description, project, engine, model, model_pick } = fields;
+    const body = { ...(team ? { description, project, engine, model, model_pick, autorun: !!autorun, skin: currentSkinId() } : fields), review: fd.getAll('review') };
     if (PICK_ENGINES.includes(body.engine)) body.model = body.model_pick || ''; // '' = el predeterminado del motor
     delete body.model_pick;
     const runNow = document.activeElement?.id === 'new-run' || f.dataset.run === '1';
     delete f.dataset.run;
-    const task = await post('/api/tasks', body);
+    const task = await post(team ? '/api/objectives' : '/api/tasks', body);
     if (task.auto) toast(`${task.auto.created ? 'Agente nuevo creado: ' : 'Agente elegido: '}${task.agent} — ${task.auto.reason.length > 110 ? task.auto.reason.slice(0, 110) + '…' : task.auto.reason}`, false);
     const errs = await uploadFiles(task.id, newFiles);
     if (errs.length) toast(`La misión se creó, pero fallaron adjuntos: ${errs.join(' · ')}`);
     if (runNow) {
       try {
         const r = await withConfirm(`/api/tasks/${task.id}/run`, 'Esta misión puede editar archivos de tu proyecto o actuar sobre un servidor (lo fuerte te lo preguntará antes). ¿Permitirlo?');
-        toast(r ? 'Misión lanzada' : 'Misión creada en el Hangar (no se lanzó)', false);
+        toast(r ? (team ? 'Preparando el plan del equipo' : 'Misión lanzada') : 'Misión creada en el Hangar (no se lanzó)', false);
       } catch (x) { toast(`La misión se creó pero no pudo lanzarse: ${x.message}`); }
     }
+    if (team) openDrawer(task.id); // ahí aparece el plan
   });
   $('#new-run').addEventListener('click', () => { $('#new-form').dataset.run = '1'; });
   $('#new-save').addEventListener('click', () => { delete $('#new-form').dataset.run; });
-  openObjDialog = wireDialog('#obj-dialog', '#obj-form', async (f) => {
-    const o = await post('/api/objectives', { ...Object.fromEntries(new FormData(f)), autorun: f.elements.autorun.checked, skin: currentSkinId() });
-    await post(`/api/tasks/${o.id}/run`).catch((e) => toast(e.message));
-    openDrawer(o.id);
-  });
   setupServers();
   setupApprovals();
   setupDrawerSize();
@@ -1279,6 +1280,9 @@ function setupForms() {
     $('#mode-desc').textContent = desc ? `→ ${desc}` : '';
     $('#mode-desc').hidden = !desc;
     infraHint($('#infra-hint'), taskForm);
+    const srv = taskForm.project.value.startsWith('srv:');
+    $('#team-srv').hidden = !srv;
+    taskForm.autorun.disabled = srv; // con un servidor, el plan de un equipo siempre lo lanzas tú
     const prov = state.providers.find((p) => p.name === taskForm.engine.value);
     const pick = PICK_ENGINES.includes(taskForm.engine.value) ? taskForm.engine.value : null;
     $('#model-row').hidden = !prov && !pick;
@@ -1295,9 +1299,15 @@ function setupForms() {
       : `☁ El texto de la misión (título, descripción y resultados de pasos previos) se enviará a ${prov.name}. No ve archivos del proyecto y no puede editarlos.`;
   };
   state.syncHint = syncHint;
+  // Un agente o un equipo: mismo formulario, cada opción muestra solo lo suyo (el resto se conserva por si vuelves).
+  const syncCrew = () => {
+    taskForm.dataset.crew = taskForm.crew.value;
+    suggestEngine(); syncHint(); syncAdvSummary();
+  };
+  for (const r of taskForm.crew) r.onchange = syncCrew;
   // Imagen y video van con Claude Code (pide bien las piezas a la oficina); si eliges tú otro motor, se respeta.
   const suggestEngine = () => {
-    const want = taskForm.mode.selectedOptions[0]?.dataset.engine;
+    const want = taskForm.crew.value === 'team' ? null : taskForm.mode.selectedOptions[0]?.dataset.engine; // en equipo, el modo no cuenta
     if (want && taskForm.engine.value === 'auto' && [...taskForm.engine.options].some((o) => o.value === want)) { taskForm.engine.value = want; taskForm.dataset.engineAuto = want; }
     else if (!want && taskForm.dataset.engineAuto) { if (taskForm.engine.value === taskForm.dataset.engineAuto) taskForm.engine.value = 'auto'; delete taskForm.dataset.engineAuto; }
   };
@@ -1307,7 +1317,7 @@ function setupForms() {
   taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
   taskForm.description.addEventListener('input', () => updateWho());
-  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
+  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; }));
   const rf = $('#routine-form');
   const syncWhen = () => {
     const freq = rf.freq.value;
@@ -1344,8 +1354,9 @@ function setupForms() {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
   }
   $('#meet-btn').onclick = () => window.open('/reunion.html', '_blank');
-  $('#new-btn').onclick = () => { refreshModels(); openTaskDialog((f) => { syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
-  $('#obj-btn').onclick = () => openObjDialog();
+  const openNew = (crew) => { refreshModels(); openTaskDialog((f) => { f.crew.value = crew; syncCrew(); syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
+  $('#new-btn').onclick = () => openNew('solo');
+  openTeamDialog = () => openNew('team');
   // pantalla completa de toda la oficina; el estado se sincroniza también si se sale con Esc
   const fsBtn = $('#fs-btn');
   if (!document.fullscreenEnabled) fsBtn.hidden = true;
@@ -1406,7 +1417,7 @@ function renderTrash() {
   if (!items.length) { box.append(el('p', { className: 'hint', textContent: 'La papelera está vacía.' })); return; }
   for (const t of items) {
     const left = Math.max(0, Math.ceil(days - (Date.now() - new Date(utc(t.deleted_at)).getTime()) / 86400000));
-    const extra = [t.kind === 'objective' ? `objetivo · ${t.steps} paso${t.steps === 1 ? '' : 's'}` : null, t.replies ? `${t.replies} mensaje${t.replies === 1 ? '' : 's'} tuyo${t.replies === 1 ? '' : 's'}` : null].filter(Boolean);
+    const extra = [t.kind === 'objective' ? `en equipo · ${t.steps} paso${t.steps === 1 ? '' : 's'}` : null, t.replies ? `${t.replies} mensaje${t.replies === 1 ? '' : 's'} tuyo${t.replies === 1 ? '' : 's'}` : null].filter(Boolean);
     const info = el('div', {},
       el('strong', { textContent: `#${t.id} ${t.title}` }),
       el('div', { className: 'hint', textContent: [t.agent, t.project || 'sin proyecto', STATUS_ES[t.status] ?? t.status, ...extra, `borrada ${ago(utc(t.deleted_at))}`, `se borra del todo en ${left} día${left === 1 ? '' : 's'}`].join(' · ') }));
@@ -1538,7 +1549,7 @@ function auditInfo(a) {
   if (eng && tail === 'benchmark') return { label: `${eng}: medición de modelos`, cat: 'sys', detail };
   if (eng && tail === 'test') return { label: `${eng}: prueba`, cat: 'sys', detail };
   const OTHER = {
-    'objective.create': ['Objetivo creado', 'task'], 'plan.created': ['Plan creado', 'task'], 'plan.launch': ['Plan lanzado', 'task'], 'review.chain': ['Revisión encadenada', 'task'], 'consult.create': ['Consulta entre agentes', 'task'],
+    'objective.create': ['Misión en equipo creada', 'task'], 'plan.created': ['Plan creado', 'task'], 'plan.launch': ['Plan lanzado', 'task'], 'review.chain': ['Revisión encadenada', 'task'], 'consult.create': ['Consulta entre agentes', 'task'],
     'schedule.create': ['Rutina creada', 'task'], 'schedule.update': ['Horario de rutina cambiado', 'task'], 'schedule.delete': ['Rutina borrada', 'task'], 'schedule.run': ['Rutina ejecutada', 'task'], 'attachment.add': ['Archivo adjuntado', 'task'], 'attachment.delete': ['Adjunto borrado', 'task'], 'agent.create': ['Agente creado', 'sys'],
     'agent.export': ['Agentes exportados', 'sys'], 'agent.import': ['Agentes importados', 'sys'], 'super.create': ['Super agente creado', 'sys'], 'super.update': ['Super agente cambiado', 'sys'], 'super.delete': ['Super agente borrado', 'sys'],
     'file.delete': ['Archivo borrado', 'task'], 'trash.empty': ['Papelera vaciada', 'task'], 'trash.auto': ['Papelera: borrado automático', 'task'],
@@ -1734,7 +1745,7 @@ function renderSystem() {
       el('span', { className: 'muted', textContent: [STATUS_ES[t.status] ?? t.status, since(t.finished_at ?? t.updated_at)].filter(Boolean).join(' · ') }));
     b.onclick = () => openDrawer(t.id);
     return b;
-  }) : [el('p', { className: 'hint', textContent: 'Aún no hay misiones. Crea una con «+ Nueva misión» o desde un objetivo.' })]));
+  }) : [el('p', { className: 'hint', textContent: 'Aún no hay misiones. Crea una con «+ Nueva misión».' })]));
 
   // rutinas
   $('#sys-schedules').replaceChildren(...(s.schedules.length ? s.schedules : [null]).map((r) => r
@@ -2365,9 +2376,9 @@ async function loadOrch() {
 const currentLeader = () => orch.data?.leaders.find((l) => l.id === currentSkinId()) ?? orch.data?.leader ?? null;
 
 function orchNote(d) {
-  if (d.mode === 'synced') return 'El líder cambia según el mapa (skin) que tengas puesto al crear el objetivo.';
-  if (d.mode === 'custom') return `Los objetivos se repartirán solo entre tus ${d.supers.length} super agente(s).`;
-  return 'El coordinador reparte cada objetivo entre los agentes que mejor encajen; las misiones sueltas van al agente que elijas.';
+  if (d.mode === 'synced') return 'El líder cambia según el mapa (skin) que tengas puesto al crear la misión en equipo.';
+  if (d.mode === 'custom') return `Las misiones en equipo se repartirán solo entre tus ${d.supers.length} super agente(s).`;
+  return 'El coordinador reparte cada misión en equipo entre los agentes que mejor encajen; las demás las hace un solo agente.';
 }
 
 async function chooseOrch(id) {
@@ -2403,7 +2414,7 @@ function renderOrch() {
     const ctx = box.querySelector('canvas').getContext('2d');
     ctx.clearRect(0, 0, 16, 22); ctx.drawImage(getLeaderSprite(leader.id), 0, 0);
     box.querySelector('b').textContent = `★ ${leader.name}`;
-    box.querySelector('span').textContent = `${leader.role}. Recibe tu objetivo, lo reparte entre los agentes y cierra con un resultado único.`;
+    box.querySelector('span').textContent = `${leader.role}. Recibe tu misión, la reparte entre los agentes y cierra con un resultado único.`;
   }
   $('#orch-note').textContent = d ? orchNote(d) : '';
   office?.update({ hq: leader ? { mode: 'synced', leader } : d?.mode === 'custom' ? { mode: 'custom', supers: d.supers } : null });
@@ -2424,7 +2435,7 @@ function setupOrchestration() {
   supersUi.setup();
   for (const b of document.querySelectorAll('[data-orch]')) b.onclick = guard(() => chooseOrch(b.dataset.orch));
   $('#orch-chip').onclick = () => { document.querySelector('#tabs [data-view=system]').click(); setSysTab('orquestacion'); };
-  $('#orch-go').onclick = () => $('#obj-btn').click();
+  $('#orch-go').onclick = () => openTeamDialog();
   loadOrch(); // modo activo en la cabecera y líder en la oficina
 }
 
@@ -3041,7 +3052,7 @@ async function renderInboxChat() {
 
 office = createOffice($('#office'), {
   onSelectAgent: (name) => openAgent(name),
-  onSelectLeader: () => $('#obj-btn').click(),
+  onSelectLeader: () => openTeamDialog(),
 });
 initAgentPortraits(() => state.agentOpen);
 setupSkins(applySkin);

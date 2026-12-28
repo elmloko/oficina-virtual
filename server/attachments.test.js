@@ -121,14 +121,11 @@ test('API: subir, listar, servir (imagen inline, texto como descarga) y borrar u
   assert.equal((await json('GET', `/api/tasks/${t.id}/attachments`).then((r) => r.json())).length, 1);
 });
 
-test('API: rechaza tipos no permitidos, contenido falso, tarea inexistente, objetivos y exceso de archivos', async () => {
+test('API: rechaza tipos no permitidos, contenido falso, tarea inexistente y exceso de archivos', async () => {
   const t = await newTask();
   assert.equal((await upload(t.id, 'x.exe', Buffer.from('MZ'))).status, 400);
   assert.equal((await upload(t.id, 'falsa.png', Buffer.from('no soy png'))).status, 400);
   assert.equal((await upload(9999, 'a.txt', Buffer.from('x'))).status, 404);
-  const obj = (await (await json('POST', '/api/objectives', { title: 'Objetivo grande' })).json());
-  assert.ok(obj.id);
-  assert.equal((await upload(obj.id, 'a.txt', Buffer.from('x'))).status, 400);
   for (let i = 0; i < 10; i++) assert.equal((await upload(t.id, `f${i}.txt`, Buffer.from('x'))).status, 201);
   const over = await upload(t.id, 'extra.txt', Buffer.from('x'));
   assert.equal(over.status, 409);
