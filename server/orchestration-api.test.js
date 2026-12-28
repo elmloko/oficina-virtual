@@ -226,6 +226,35 @@ test('personalizada: exige super agentes y el plan solo admite los suyos', async
   assert.equal(app.db.children(o2.id)[0].agent, 'api-segura');
 });
 
+test('super agentes por modo: el creado en marketing trabaja en marketing y los equipos no mezclan modos', async () => {
+  const mk = (b) => call('POST', '/api/objectives', { description: 'Lanzar la app', ...b });
+  await call('PUT', '/api/orchestration', { mode: 'custom' });
+  app.db.setSpaces({ active: 'marketing' }); // sin pasar por la API: no instala agentes
+  try {
+    assert.equal((await mk({ orch: 'custom' })).status, 409); // «api-segura» es de sistemas
+    assert.equal((await mk({})).body.orch, null); // lo recordado no sirve aquí: coordinador
+    assert.equal(app.db.orchestration(), 'custom'); // y no se olvida lo que elegiste
+    writeFileSync(join(agentsDir, 'seo.md'), '---\nname: seo\ndescription: "SEO"\n---\ncuerpo');
+    const other = (await call('POST', '/api/orchestration/supers', { name: 'solo-sis', theme: 'Sistemas', sources: ['backend', 'docs'] })).body;
+    assert.deepEqual(other.agents.find((a) => a.name === 'solo-sis').spaces, ['sistemas']); // todas sus personalidades son del otro modo
+    const made = (await call('POST', '/api/orchestration/supers', { name: 'lanzamiento', theme: 'Lanzar', sources: ['backend', 'seo'] })).body;
+    assert.deepEqual(made.agents.find((a) => a.name === 'lanzamiento').spaces, ['marketing']);
+    const run = async (agent) => {
+      planAgents = [agent];
+      const o = (await mk({ orch: 'custom' })).body;
+      await call('POST', `/api/tasks/${o.id}/run`, {});
+      await waitFor(() => app.db.children(o.id).length || app.db.getTask(o.id).status === 'failed');
+      return app.db.children(o.id).map((c) => [c.agent, c.space]);
+    };
+    assert.deepEqual(await run('api-segura'), []); // el plan lo rechaza
+    assert.deepEqual(await run('lanzamiento'), [['lanzamiento', 'marketing']]);
+  } finally {
+    for (const n of ['lanzamiento', 'solo-sis']) await call('DELETE', `/api/orchestration/supers/${n}`);
+    rmSync(join(agentsDir, 'seo.md'), { force: true });
+    app.db.setSpaces({ active: 'sistemas' });
+  }
+});
+
 test('la forma de organizar el equipo se elige en la misión y se recuerda', async () => {
   const mk = async (body) => (await call('POST', '/api/objectives', { description: 'Algo', skin: 'jedi', ...body }));
   assert.equal((await mk({ orch: 'inventada' })).status, 400);

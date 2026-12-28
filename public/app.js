@@ -15,6 +15,7 @@ import { createAlerts, SOUNDS } from './alerts.js';
 import { threads, activeLinks, ticker as tickerText, prune } from './comms.js';
 import { filterTasks, isFiltering, NO_PROJECT } from './filters.js';
 import { agentMetrics, summarize, parseTs } from './metrics.js';
+import { filterAgents, groupBySpace, spaceTabs, SPACE_TITLES } from './agents-view.js';
 import { taskToMarkdown, tasksToMarkdown, printableHtml, MODE_ES } from './exporter.js';
 import { parseBlocks, inlineTokens } from './markdown.js';
 
@@ -1122,7 +1123,7 @@ async function renderAgent() {
       now.replaceChildren(el('div', { textContent: mine.length ? 'Libre' : 'Libre · aún no tiene misiones' }));
     }
     const newBtn = el('button', { className: 'primary', type: 'button', textContent: 'Nueva misión' });
-    newBtn.onclick = () => openTaskDialog((f) => { f.agent.value = name; updateWho(true); });
+    newBtn.onclick = () => openAgentTask(name);
     $('#a-actions').replaceChildren(newBtn);
     agentUi.sig.head = sigs.head;
   }
@@ -1210,7 +1211,9 @@ function syncAdvSummary() {
 function wireDialog(dialogSel, formSel, submit) {
   const d = $(dialogSel); const f = $(formSel);
   for (const b of d.querySelectorAll('[data-close]')) b.onclick = () => d.close();
-  d.addEventListener('close', () => f.reset()); // al cerrar no quedan valores viejos
+  // Al cerrar no quedan valores viejos. «close» llega con retraso: si ya se volvió a abrir, no se toca lo recién elegido (se limpió al abrir).
+  let used = false;
+  d.addEventListener('close', () => { if (!d.open) { f.reset(); used = false; } });
   f.onsubmit = async (e) => {
     e.preventDefault();
     const err = f.querySelector('.form-error');
@@ -1222,10 +1225,10 @@ function wireDialog(dialogSel, formSel, submit) {
     if (btn) btn.textContent = 'Procesando…'; // elegir agente automáticamente puede tardar unos segundos
     try { await submit(f); f.reset(); d.close(); } catch (x) { err.textContent = x.message; } finally { for (const b of all) b.disabled = false; if (btn) btn.textContent = label; }
   };
-  return (setup) => { f.querySelector('.form-error').textContent = ''; setup?.(f); d.showModal(); };
+  return (setup) => { if (used) f.reset(); used = true; f.querySelector('.form-error').textContent = ''; setup?.(f); d.showModal(); };
 }
 
-let openTaskDialog, openTeamDialog, openRoutineDialog, editRoutine;
+let openTaskDialog, openAgentTask, openTeamDialog, openRoutineDialog, editRoutine;
 const newFiles = [];
 
 function setupForms() {
@@ -1317,7 +1320,7 @@ function setupForms() {
   taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });
   taskForm.description.addEventListener('input', () => updateWho());
-  taskForm.addEventListener('reset', () => setTimeout(() => { delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; fillOrch(orch.data?.mode); }));
+  taskForm.addEventListener('reset', () => setTimeout(() => { if ($('#new-dialog').open) return; delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; fillOrch(orch.data?.mode); }));
   const rf = $('#routine-form');
   const syncWhen = () => {
     const freq = rf.freq.value;
@@ -1348,15 +1351,16 @@ function setupForms() {
   editRoutine = (id) => openRoutineDialog(() => { rf.dataset.edit = id; syncTpl(); });
   rf.template.onchange = syncTpl;
   $('#when').addEventListener('input', syncWhen);
-  $('#routine-dialog').addEventListener('close', () => { delete rf.dataset.edit; });
+  rf.addEventListener('reset', () => { delete rf.dataset.edit; }); // al cerrar (o reabrir) deja de editarse esa rutina
   // clic en el fondo cierra el modal (no el de confirmación, que exige elegir)
   for (const d of document.querySelectorAll('dialog:not(#confirm-dialog):not(#approval-dialog)')) {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
   }
   $('#meet-btn').onclick = () => window.open('/reunion.html', '_blank');
-  const openNew = (crew) => { refreshModels(); openTaskDialog((f) => { f.crew.value = crew; fillOrch(orch.data?.mode); syncCrew(); syncHint(f); f.agent.value = 'auto'; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
+  const openNew = (crew, { agent = 'auto', way = orch.data?.mode } = {}) => { refreshModels(); openTaskDialog((f) => { f.crew.value = crew; fillOrch(way); syncCrew(); syncHint(f); f.agent.value = agent; updateWho(true); syncAdvSummary(); }); }; // al abrir se comprueba qué servidores siguen encendidos
   $('#new-btn').onclick = () => openNew('solo');
-  openTeamDialog = () => openNew('team');
+  openAgentTask = (agent) => openNew('solo', { agent });
+  openTeamDialog = (way) => openNew('team', { way });
   // pantalla completa de toda la oficina; el estado se sincroniza también si se sale con Esc
   const fsBtn = $('#fs-btn');
   if (!document.fullscreenEnabled) fsBtn.hidden = true;
@@ -2250,8 +2254,8 @@ function telegramOn(s) {
   return [el('div', { className: 'spaces-list' }, head, ...pair, ...chats, editRow)];
 }
 
-// ---------- importar / exportar agentes (sin repetir) ----------
-const agentsUi = { selected: new Set(), preview: null }; // preview: { from: 'archivos'|'equipo', items, results }
+// ---------- agentes: ver, buscar, dar misión, importar y exportar (sin repetir) ----------
+const agentsUi = { selected: new Set(), view: '', preview: null }; // preview: { from: 'archivos'|'equipo', items, results }
 const canEditTools = (tools) => !tools || tools.trim() === '*' || /\b(Edit|Write)\b/.test(tools);
 const AG_STATUS = { nuevo: ['Nuevo', 'ok'], importado: ['Importado', 'ok'], igual: ['Ya lo tienes', 'same'], conflicto: ['Nombre ocupado', 'warn'], repetido: ['Repetido', 'same'], invalido: ['No válido', 'bad'] };
 
@@ -2260,16 +2264,51 @@ function renderAgentsCard() {
   if (!box) return;
   const names = new Set(state.allAgents.map((a) => a.name));
   for (const n of agentsUi.selected) if (!names.has(n)) agentsUi.selected.delete(n);
-  $('#ag-count').textContent = `(${state.allAgents.length})`;
-  $('#ag-export-sel').hidden = !agentsUi.selected.size;
-  $('#ag-export-sel').textContent = `⬇ Exportar seleccionados (${agentsUi.selected.size})`;
-  box.replaceChildren(el('h3', { textContent: 'Tus agentes' }), state.allAgents.length ? el('ul', { className: 'ag-rows' }, ...state.allAgents.map((a) => {
-    const cb = el('input', { type: 'checkbox', checked: agentsUi.selected.has(a.name), ariaLabel: `Seleccionar ${a.name} para exportar` });
-    cb.onchange = () => { cb.checked ? agentsUi.selected.add(a.name) : agentsUi.selected.delete(a.name); renderAgentsCard(); };
-    return el('li', {}, el('label', { className: 'ag-row' }, cb, el('b', { className: 'agent-label' }, agentPortrait(a.name), a.name),
-      el('span', { className: `ag-perm ${canEditTools(a.tools) ? 'edit' : ''}`, textContent: canEditTools(a.tools) ? 'puede editar' : 'solo lectura' }),
-      el('span', { className: 'muted', textContent: a.description, title: a.description })));
-  })) : el('div', { className: 'empty', textContent: 'Aún no tienes agentes: impórtalos o búscalos en este equipo.' }));
+  renderAgentsSel();
+  const metrics = new Map(agentMetrics([...state.tasks.values()]).map((r) => [r.agent, r]));
+  const busy = new Set([...state.tasks.values()].filter((t) => t.status === 'running' && t.kind !== 'objective').map((t) => t.agent));
+  const supers = new Set(orch.data?.supers.map((s) => s.name));
+  const found = filterAgents(state.allAgents, { query: $('#ag-search').value, filter: $('#ag-filter').value, supers, used: metrics, canEdit: canEditTools });
+  $('#ag-spaces').replaceChildren(...spaceTabs(el, found, agentsUi.view, (id) => { agentsUi.view = id; renderAgentsCard(); }));
+  const sections = groupBySpace(found, { active: state.space, view: agentsUi.view });
+  const list = sections.flatMap((s) => s.groups.flatMap((g) => g.agents));
+  $('#ag-count').textContent = list.length === state.allAgents.length ? `(${list.length})` : `(${list.length} de ${state.allAgents.length})`;
+  const row = (a) => {
+    const cb = el('input', { type: 'checkbox', checked: agentsUi.selected.has(a.name), ariaLabel: `Marcar ${a.name}` });
+    cb.onchange = () => { cb.checked ? agentsUi.selected.add(a.name) : agentsUi.selected.delete(a.name); renderAgentsSel(); };
+    const edits = canEditTools(a.tools);
+    return el('li', { className: 'ag-row' }, cb, agentPortrait(a.name),
+      el('div', { className: 'ag-info' },
+        el('div', { className: 'ag-head' }, el('button', { type: 'button', className: 'ag-name', textContent: a.name, title: 'Ver sus misiones', onclick: () => openAgent(a.name) }),
+          supers.has(a.name) ? el('span', { className: 'ag-perm super', textContent: '✨ super' }) : '',
+          el('span', { className: `ag-perm ${edits ? 'edit' : ''}`, textContent: edits ? 'puede editar' : 'solo lectura' }),
+          a.spaces?.length > 1 ? el('span', { className: 'ag-perm', textContent: 'ambos modos', title: 'Trabaja en Sistemas y en Marketing' }) : ''),
+        el('span', { className: 'muted ag-desc', textContent: a.description, title: a.description }),
+        busy.has(a.name) || metrics.has(a.name) ? el('span', { className: 'ag-stats', textContent: [busy.has(a.name) && '● Trabajando ahora', metrics.has(a.name) && summarize(metrics.get(a.name), { fmtDur })].filter(Boolean).join(' · ') }) : ''),
+      el('button', { type: 'button', className: 'ag-give', textContent: '▶ Dar misión', ariaLabel: `Dar misión a ${a.name}`, onclick: guard(() => giveMission(a.name)) }));
+  };
+  box.replaceChildren(...(list.length ? sections.map((s) => el('section', { className: 'ag-space' }, el('h3', { className: 'ag-space-title', textContent: `${s.title} (${s.total})` }),
+    ...s.groups.map((g) => {
+      const h = el('h4', { textContent: `${deptView(g.dept, appliedSkin).label} (${g.agents.length})` });
+      h.style.color = g.dept.color;
+      return el('section', { className: 'ag-group' }, h, el('ul', { className: 'ag-rows' }, ...g.agents.map(row)));
+    }))) : [el('div', { className: 'empty', textContent: state.allAgents.length ? 'Ningún agente coincide. Prueba con otra palabra o quita el filtro.' : 'Aún no tienes agentes: impórtalos o búscalos en este equipo.' })]));
+}
+
+/** «Dar misión»: si el agente trabaja en el otro modo, la oficina cambia a ese modo y abre allí el formulario. */
+async function giveMission(name) {
+  const a = state.allAgents.find((x) => x.name === name);
+  if (a?.spaces && !a.spaces.includes(state.space)) await useSpace(a.spaces[0]);
+  openAgentTask(name);
+}
+
+/** Qué se puede hacer con los agentes marcados. */
+function renderAgentsSel() {
+  const n = agentsUi.selected.size;
+  $('#ag-sel').hidden = !n;
+  $('#ag-sel-count').textContent = `${n} marcado${n === 1 ? '' : 's'}`;
+  $('#ag-combine').disabled = n < 2 || n > 8;
+  $('#ag-combine').title = n < 2 ? 'Marca al menos 2 agentes' : n > 8 ? 'Como máximo 8 agentes' : 'Junta sus personalidades en uno solo';
 }
 
 function renderAgentsPreview() {
@@ -2332,6 +2371,16 @@ async function readAgentFiles(files) {
 }
 
 function setupAgentsIO() {
+  $('#ag-search').oninput = renderAgentsCard;
+  $('#ag-filter').onchange = renderAgentsCard;
+  $('#ag-clear').onclick = () => { agentsUi.selected.clear(); renderAgentsCard(); };
+  $('#ag-combine').onclick = guard(async () => {
+    setSysTab('orquestacion');
+    await loadOrch();
+    if (!orch.data) return; // el aviso ya sale en esa pestaña y lo marcado se conserva
+    supersUi.compose([...agentsUi.selected]);
+    agentsUi.selected.clear();
+  });
   $('#ag-export-sel').onclick = () => { location.href = `/api/agents/export?names=${encodeURIComponent([...agentsUi.selected].join(','))}`; };
   $('#ag-file').onchange = guard(async (e) => {
     const files = [...e.target.files];
@@ -2375,19 +2424,24 @@ async function loadOrch() {
 
 const currentLeader = () => orch.data?.leaders.find((l) => l.id === currentSkinId()) ?? orch.data?.leader ?? null;
 
+/** ¿Trabaja ese agente en el modo activo de la oficina (Sistemas o Marketing)? */
+const inThisSpace = (name) => { const a = orch.data?.agents.find((x) => x.name === name); return !a?.spaces || a.spaces.includes(state.space); };
+const mySupers = (d) => d.supers.filter((s) => inThisSpace(s.name));
+
 /** Las formas de organizar un equipo, en palabras de quien crea la misión. */
 const orchWays = (d) => [
   ['individual', 'Un coordinador reparte el trabajo', 'Elige solo a los agentes que hacen falta. Lo normal para la mayoría de trabajos.'],
   ['synced', `${currentLeader()?.name ?? 'El líder del mapa'} lidera a todos`, 'Reparte entre más agentes y al final junta todo en un único resultado. Más completo, y gasta más. El líder cambia con el mapa.'],
-  ['custom', 'Solo mis super agentes', `Reparte únicamente entre los que creaste: ${d.supers.map((x) => x.name).join(', ')}.`],
+  ['custom', 'Solo mis super agentes', `Reparte únicamente entre los que creaste: ${mySupers(d).map((x) => x.name).join(', ')}.`],
 ];
 
 /** Pone las opciones en «¿Cómo se organiza?»: por defecto, la que usaste la última vez. */
 function fillOrch(keep = $('#new-form').orch.value) {
   const sel = $('#new-form').orch; const d = orch.data;
   if (!d) { $('#obj-orch').textContent = orch.error ?? ''; return; }
-  sel.replaceChildren(...orchWays(d).map(([id, label]) => el('option', { value: id, disabled: id === 'custom' && !d.supers.length, textContent: id === 'custom' && !d.supers.length ? `${label} (créalos en Sistema → Super agentes)` : label })));
-  sel.value = [...sel.options].some((o) => o.value === keep && !o.disabled) ? keep : d.mode;
+  const none = !mySupers(d).length;
+  sel.replaceChildren(...orchWays(d).map(([id, label]) => el('option', { value: id, disabled: id === 'custom' && none, textContent: id === 'custom' && none ? `${label} (créalos en Sistema → Super agentes)` : label })));
+  sel.value = [...sel.options].some((o) => o.value === keep && !o.disabled) ? keep : d.mode === 'custom' && none ? 'individual' : d.mode;
   $('#obj-orch').textContent = orchWays(d).find(([id]) => id === sel.value)?.[2] ?? '';
 }
 
@@ -2397,7 +2451,7 @@ function renderOrch() {
   fillOrch();
   $('#orch-error').replaceChildren(orch.error ?? '', ...(orch.stale && state.server?.can_restart ? [el('button', { type: 'button', className: 'primary', textContent: 'Reiniciar ahora', onclick: restartOffice })] : []));
   $('#orch-error').hidden = !orch.error;
-  office?.update({ hq: leader ? { mode: 'synced', leader } : d?.mode === 'custom' ? { mode: 'custom', supers: d.supers } : null });
+  office?.update({ hq: leader ? { mode: 'synced', leader } : d?.mode === 'custom' && mySupers(d).length ? { mode: 'custom', supers: mySupers(d) } : null });
   if (d) supersUi.render();
 }
 
@@ -2405,7 +2459,12 @@ const supersUi = createSupersUi({
   el, $, api, toast, confirmDialog,
   getData: () => orch.data,
   onChange: (data) => { Object.assign(orch.data, data); renderOrch(); refreshState().catch(() => {}); },
-  giveTask: (name) => openTaskDialog((f) => { f.agent.value = name; updateWho(true); syncAdvSummary(); }),
+  giveTask: guard(giveMission),
+  teamTask: () => openTeamDialog('custom'),
+  openAgent: (name) => openAgent(name),
+  stats: (name) => agentStats(name),
+  usable: inThisSpace,
+  spaceTitle: (name) => orch.data.agents.find((a) => a.name === name)?.spaces?.map((s) => SPACE_TITLES[s]).join(' y ') ?? '',
   canEditTools: (tools) => canEditTools(tools),
   skin: () => appliedSkin,
   space: () => state.space,
@@ -2535,6 +2594,8 @@ function applySpaces(spaces, agents = state.allAgents) {
     paintStage();
     filesUi.setSpace(next);
     renderOrch();
+    agentsUi.selected.clear();
+    if (document.querySelector('#view-system')?.dataset.tab === 'agentes') renderAgentsCard();
   }
   for (const n of document.querySelectorAll('#new-form [data-space]')) n.hidden = n.dataset.space !== state.space; // modos de trabajo propios de cada oficina
   const mode = $('#new-form').mode;

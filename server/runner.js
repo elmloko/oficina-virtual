@@ -24,7 +24,7 @@ const vaultNames = () => createVault().names(); // solo los nombres: los valores
 import * as gitworkDefault from './gitwork.js';
 import { promptSection, dirFor, saveFile } from './attachments.js';
 import { parseDeliveries, deliveryPrompt, deliveredSection, mentionedPaths, readForDelivery, changedSince, isDocument, isPrivate, showName, typeOf, sha, MAX_PER_RUN } from './deliverables.js';
-import { agentsIn } from '../public/spaces.js';
+import { agentsIn, agentSpaces, spaceOfTask } from '../public/spaces.js';
 import { join, resolve } from 'node:path';
 import { parseConsults, stripConsults, protocolPrompt, alreadyConsultedPrompt, consultBrief, answersPrompt } from './collab.js';
 
@@ -523,15 +523,16 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     return { ok: true };
   });
 
-  /** Agentes que son super agentes (modo personalizado): el coordinador solo conoce a estos. */
-  function superRoster() {
+  /** Super agentes del modo de oficina de la misión (equipo «solo mis super agentes»): el coordinador solo conoce a estos. */
+  function superRoster(task) {
+    const created = db.agentSpaces();
     const sup = new Set(listSuperAgents(config.agentsDir).map((s) => s.name));
-    return registry.listAgents().filter((a) => sup.has(a.name));
+    return registry.listAgents().filter((a) => sup.has(a.name) && agentSpaces(a.name, created).includes(spaceOfTask(task)));
   }
 
   function createPlan(task, text) {
     const orch = parseOrchTag(task.orch);
-    const allowed = orch.mode === 'custom' ? superRoster() : rosterOf(task);
+    const allowed = orch.mode === 'custom' ? superRoster(task) : rosterOf(task);
     const server = isServerRef(task.project) ? task.project : null;
     let steps = parsePlan(text, new Set(allowed.map((a) => a.name)), new Set([...registry.listProjects().map((p) => p.name), ...(server ? [server] : [])]));
     if (orch.mode === 'synced') steps = ensureConsolidation(steps); // el último paso integra el trabajo de todos
@@ -630,7 +631,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       const server = isServerRef(task.project) ? db.servers().find((s) => `srv:${s.name}` === task.project) : null;
       if (isServerRef(task.project) && !server) throw new Error('El servidor de destino ya no está registrado');
       if (orch.mode === 'synced') return buildSyncedPrompt(objective, rosterOf(task), registry.listProjects(), orch.leader, server);
-      if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(), registry.listProjects(), server);
+      if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(task), registry.listProjects(), server);
       return buildPlanPrompt(objective, rosterOf(task), registry.listProjects(), server);
     }
     // El título es solo una etiqueta para identificar la misión; las instrucciones son la descripción.

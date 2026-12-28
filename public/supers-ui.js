@@ -1,5 +1,5 @@
 // Constructor de super agentes (Sistema → Super agentes): plantillas, buscador de personalidades, vista previa y tarjetas.
-import { deptsOf, deptOf } from './office-layout.js';
+import { groupBySpace, spaceTabs, SPACE_TITLES } from './agents-view.js';
 import { COSTUME_NAMES, COLORS, getSuperSprite } from './super-look.js';
 
 export const TEMPLATES = [
@@ -24,12 +24,14 @@ const MAX = 8;
 const slug = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 const blank = () => ({ name: '', theme: '', description: '', focus: '', sources: [], costume: '', color: '', tone: '', readonly: false });
 
-/** deps: { el, $, api, toast, confirmDialog, getData, onChange(data), giveTask(name), canEditTools, skin() } */
+/** deps: { el, $, api, toast, confirmDialog, getData, onChange(data), giveTask(name), teamTask(), openAgent(name), stats(name), usable(name), spaceTitle(name), canEditTools, skin() } */
 export function createSupersUi(deps) {
   const { el, $ } = deps;
   let draft = blank();
   let editing = null;
   let query = '';
+  let view = ''; // '' = agentes de los dos modos
+  let open = false; // el constructor solo se ve al crear o editar; sin super agentes, siempre
   const form = () => $('#sup-form');
   const field = (n) => form().elements[n];
 
@@ -51,6 +53,14 @@ export function createSupersUi(deps) {
     form().querySelector('.form-error').textContent = '';
     render();
   }
+
+  /** Abre el constructor con lo que se le pase y lo lleva a la vista. */
+  function build(next, editName = null) {
+    open = true;
+    load(next, editName);
+    $('#sup-builder').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function close() { open = false; load(blank()); }
 
   function toggleSource(name) {
     const i = draft.sources.indexOf(name);
@@ -74,17 +84,17 @@ export function createSupersUi(deps) {
   function renderPick() {
     const d = deps.getData();
     const q = query.trim().toLowerCase();
-    const list = d.agents.filter((a) => (!a.spaces || a.spaces.includes(deps.space())) && a.name !== editing && a.name !== draft.name && (!q || `${a.name} ${a.description}`.toLowerCase().includes(q)));
+    const list = d.agents.filter((a) => a.name !== editing && a.name !== draft.name && (!q || `${a.name} ${a.description}`.toLowerCase().includes(q)));
     $('#sup-chosen').replaceChildren(el('b', { textContent: `${draft.sources.length}/${MAX}` }),
       ...(draft.sources.length ? draft.sources.map((n) => button('sup-chip on', `${n} ✕`, () => toggleSource(n), { title: `Quitar ${n}` })) : [el('span', { className: 'muted', textContent: 'Elige al menos 2 personalidades' })]));
-    $('#sup-pick').replaceChildren(...deptsOf(deps.space()).map((dept) => {
-      const mine = list.filter((a) => deptOf(a.name, deps.space()) === dept.id);
-      if (!mine.length) return null;
+    $('#sup-spaces').replaceChildren(...spaceTabs(el, list, view, (id) => { view = id; $('#sup-pick').scrollTop = 0; renderPick(); }));
+    const sections = groupBySpace(list, { active: deps.space(), view });
+    $('#sup-pick').replaceChildren(...sections.flatMap((s) => [el('h4', { className: 'ag-space-title', textContent: s.title }), ...s.groups.map(({ dept, agents }) => {
       const title = el('h4', { textContent: dept.label });
       title.style.color = dept.color;
-      return el('div', { className: 'sup-group' }, title, el('div', { className: 'sup-chips' }, ...mine.map((a) => pressed(button('sup-chip', a.name, () => toggleSource(a.name), { title: a.description }), draft.sources.includes(a.name)))));
-    }).filter(Boolean));
-    if (!list.length) $('#sup-pick').replaceChildren(el('div', { className: 'muted', textContent: 'Ningún agente coincide con la búsqueda.' }));
+      return el('div', { className: 'sup-group' }, title, el('div', { className: 'sup-chips' }, ...agents.map((a) => pressed(button('sup-chip', a.name, () => toggleSource(a.name), { title: a.description }), draft.sources.includes(a.name)))));
+    })]));
+    if (!sections.length) $('#sup-pick').replaceChildren(el('div', { className: 'muted', textContent: 'Ningún agente coincide con la búsqueda.' }));
   }
 
   function renderLook() {
@@ -102,6 +112,13 @@ export function createSupersUi(deps) {
     $('#sup-tones').replaceChildren(...Object.entries(TONES).map(([id, label]) => pressed(button('sup-chip', label, pick('tone', id)), draft.tone === id)));
   }
 
+  /** Mismo criterio que el servidor: el modo activo, salvo que todas las personalidades sean del otro. Al editar no cambia. */
+  function worksIn(d) {
+    if (editing) return deps.spaceTitle(editing);
+    const from = d.agents.filter((a) => draft.sources.includes(a.name)).map((a) => a.spaces ?? [deps.space()]);
+    return SPACE_TITLES[!from.length || from.some((s) => s.includes(deps.space())) ? deps.space() : from[0][0]];
+  }
+
   function renderPreview() {
     const d = deps.getData();
     const tools = d.agents.filter((a) => draft.sources.includes(a.name)).map((a) => a.tools);
@@ -110,30 +127,39 @@ export function createSupersUi(deps) {
       el('b', { textContent: draft.name || slug(draft.theme) || 'nuevo-super-agente' }),
       el('span', { textContent: draft.theme || 'Sin tema todavía' }),
       el('span', { className: `sup-perm${edits ? ' edit' : ''}`, textContent: edits ? '✎ Puede editar archivos' : '👁 Solo lectura' }),
+      el('span', { className: 'muted', textContent: `Trabajará en ${worksIn(d)}` }),
       el('span', { className: 'muted', textContent: draft.sources.length ? draft.sources.join(' + ') : 'Sin personalidades' }));
     $('#sup-save').textContent = editing ? 'Guardar cambios' : 'Crear super agente';
-    $('#sup-cancel').hidden = !editing;
+    $('#sup-cancel').textContent = editing ? 'Cancelar edición' : 'Cerrar';
+    $('#sup-cancel').hidden = !editing && !mine(d).length;
   }
+
+  /** Los del modo activo van primero y son los que forman equipo en él. */
+  const mine = (d) => d.supers.filter((s) => deps.usable(s.name));
 
   function renderList(d) {
     $('#sup-count').textContent = `(${d.supers.length})`;
-    $('#sup-list').replaceChildren(...(d.supers.length ? d.supers.map((s) => {
+    $('#sup-builder').hidden = !open && mine(d).length > 0;
+    $('#sup-new').hidden = !$('#sup-builder').hidden;
+    $('#sup-team').hidden = !mine(d).length;
+    $('#sup-list').replaceChildren(...(d.supers.length ? [...mine(d), ...d.supers.filter((s) => !deps.usable(s.name))].map((s) => {
       const del = button('danger', 'Borrar', async () => {
         if (!(await deps.confirmDialog('Borrar super agente', `Se borrará «${s.name}» de tu carpeta de agentes. Los agentes que lo componen no se tocan.`))) return;
         try {
           deps.onChange(await deps.api(`/api/orchestration/supers/${s.name}`, { method: 'DELETE' }));
-          if (editing === s.name) load(blank());
+          if (editing === s.name) close();
           deps.toast(`${s.name} borrado`, false);
         } catch (e) { deps.toast(e.message); }
       });
       return el('article', { className: 'sup-card' }, portrait(s, 'sup-avatar'),
-        el('div', { className: 'sup-card-body' }, el('b', { textContent: s.name }), el('span', { textContent: s.theme }),
+        el('div', { className: 'sup-card-body' }, button('ag-name', s.name, () => deps.openAgent(s.name), { title: 'Ver sus misiones' }), el('span', { textContent: s.theme }),
+          el('span', { className: 'muted', textContent: `${deps.spaceTitle(s.name)} · ${deps.stats(s.name)}` }),
           el('div', { className: 'sup-chips' }, ...s.sources.map((n) => el('span', { className: 'sup-tag', textContent: n }))),
           el('span', { className: `sup-perm${deps.canEditTools(s.tools) ? ' edit' : ''}`, textContent: deps.canEditTools(s.tools) ? '✎ puede editar' : '👁 solo lectura' })),
         el('div', { className: 'sup-card-actions' },
-          button('primary', '▶ Dar tarea', () => deps.giveTask(s.name)),
-          button('', 'Editar', () => { load({ ...s, description: s.description.startsWith('Super agente de ') ? '' : s.description }, s.name); form().scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
-          button('', 'Duplicar', () => { load({ ...s, name: `${s.name}-copia` }); form().scrollIntoView({ behavior: 'smooth', block: 'start' }); field('name').focus({ preventScroll: true }); }),
+          button('primary', '▶ Dar misión', () => deps.giveTask(s.name)),
+          button('', 'Editar', () => build({ ...s, description: s.description.startsWith('Super agente de ') ? '' : s.description }, s.name)),
+          button('', 'Duplicar', () => { build({ ...s, name: `${s.name}-copia` }); field('name').focus({ preventScroll: true }); }),
           del));
     }) : [el('div', { className: 'empty', textContent: 'Aún no tienes super agentes. Pulsa una plantilla y luego «Crear super agente».' })]));
   }
@@ -150,7 +176,9 @@ export function createSupersUi(deps) {
     field('readonly').onchange = () => { draft.readonly = field('readonly').checked; renderPreview(); };
     $('#sup-search').addEventListener('input', (e) => { query = e.target.value; renderPick(); });
     $('#sup-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
-    $('#sup-cancel').onclick = () => load(blank());
+    $('#sup-cancel').onclick = close;
+    $('#sup-new').onclick = () => build(blank());
+    $('#sup-team').onclick = () => deps.teamTask();
     f.onsubmit = async (e) => {
       e.preventDefault();
       const err = f.querySelector('.form-error'); err.textContent = '';
@@ -160,10 +188,13 @@ export function createSupersUi(deps) {
         const path = editing ? `/api/orchestration/supers/${editing}` : '/api/orchestration/supers';
         deps.onChange(await deps.api(path, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ ...draft, name }) }));
         deps.toast(`Super agente «${name}» ${editing ? 'actualizado' : 'creado'}`, false);
-        load(blank());
+        close();
       } catch (x) { err.textContent = x.message; }
     };
   }
 
-  return { setup, render };
+  /** Desde Sistema → Agentes: un super agente nuevo con los que marcaste. */
+  const compose = (sources) => build({ ...blank(), sources });
+
+  return { setup, render, compose };
 }

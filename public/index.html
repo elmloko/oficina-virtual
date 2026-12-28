@@ -161,19 +161,44 @@
         <p class="hint">Apaga con el interruptor lo que no quieras usar: las misiones no lo tocarán y tus claves se conservan (viven en <code>.env</code>; solo se ve su final).</p>
         <div id="sys-engines"></div></article>
       <article class="card-sys wide" id="card-agents" data-g="agentes"><h2>Agentes <span id="ag-count" class="muted"></span></h2>
-        <p class="hint">Lleva tus agentes a otro equipo o trae los que tengas en otras carpetas. <b>Nunca se repiten ni se reemplazan</b>: si ya tienes ese agente (aunque tenga otro nombre) se salta, y si hay otro distinto con el mismo nombre se respeta el tuyo.</p>
-        <div class="ag-actions">
-          <a id="ag-export" class="btn" href="/api/agents/export" download>⬇ Exportar todos</a>
-          <button type="button" id="ag-export-sel" hidden>⬇ Exportar seleccionados</button>
-          <label class="btn" for="ag-file">⬆ Importar archivos…</label>
-          <input type="file" id="ag-file" accept=".md,.json" multiple hidden>
-          <button type="button" id="ag-scan">🔎 Buscar en este equipo</button>
+        <p class="hint">Normalmente no hace falta elegir: la oficina escoge al agente según lo que pidas. Aquí ves qué sabe hacer cada uno, cómo le ha ido y puedes darle una misión directa. Marca varios para juntarlos en un super agente o exportarlos.</p>
+        <div class="ag-tools">
+          <input id="ag-search" type="search" placeholder="🔎 Buscar por nombre o habilidad…" aria-label="Buscar agente">
+          <select id="ag-filter" aria-label="Filtrar agentes">
+            <option value="">Todos</option>
+            <option value="edit">Pueden editar</option>
+            <option value="read">Solo lectura</option>
+            <option value="super">Super agentes</option>
+            <option value="used">Con misiones hechas</option>
+          </select>
         </div>
-        <div id="ag-preview"></div>
+        <div id="ag-spaces" class="sup-chips" role="group" aria-label="Modo de la oficina"></div>
+        <div id="ag-sel" class="ag-sel" role="group" aria-label="Agentes marcados" hidden>
+          <b id="ag-sel-count"></b>
+          <button type="button" id="ag-combine">✨ Crear super agente con ellos</button>
+          <button type="button" id="ag-export-sel">⬇ Exportar</button>
+          <button type="button" class="mini-link" id="ag-clear">Desmarcar</button>
+        </div>
+        <details class="ag-io"><summary>Importar y exportar agentes</summary>
+          <p class="hint">Lleva tus agentes a otro equipo o trae los que tengas en otras carpetas. <b>Nunca se repiten ni se reemplazan</b>: si ya tienes ese agente (aunque tenga otro nombre) se salta, y si hay otro distinto con el mismo nombre se respeta el tuyo.</p>
+          <div class="ag-actions">
+            <a id="ag-export" class="btn" href="/api/agents/export" download>⬇ Exportar todos</a>
+            <label class="btn" for="ag-file">⬆ Importar archivos…</label>
+            <input type="file" id="ag-file" accept=".md,.json" multiple hidden>
+            <button type="button" id="ag-scan">🔎 Buscar en este equipo</button>
+          </div>
+          <div id="ag-preview"></div>
+        </details>
         <div id="ag-list"></div></article>
       <article class="card-sys wide" id="card-supers" data-g="orquestacion"><h2>Super agentes <span id="sup-count" class="muted"></span></h2>
         <p class="orch-error" id="orch-error" role="alert" hidden></p>
-        <p class="hint">Un super agente junta varias personalidades para un tema. Elige una plantilla o ármalo a tu gusto: se guarda como un agente más y puedes darle misiones, o formar un equipo solo con ellos: «Nueva misión» → «Un equipo» → «Solo mis super agentes».</p>
+        <p class="hint">Un super agente es <b>uno solo</b> que junta de 2 a 8 personalidades para un tema. Dale misiones como a cualquier otro o forma un equipo con ellos: se reparten el trabajo y van por turnos, cada uno con lo que hizo el anterior.</p>
+        <div class="sup-top">
+          <button type="button" id="sup-new">✨ Nuevo super agente</button>
+          <button type="button" id="sup-team" class="primary">👥 Misión en equipo con ellos</button>
+        </div>
+        <section id="sup-builder" aria-label="Crear o editar un super agente" hidden>
+        <p class="hint">Empieza con una plantilla o ármalo a tu gusto.</p>
         <div id="sup-templates" class="sup-templates" aria-label="Plantillas rápidas"></div>
         <form id="sup-form" class="sup-form" autocomplete="off">
           <div class="sup-build">
@@ -184,6 +209,7 @@
             <fieldset><legend>2 · Personalidades (2 a 8)</legend>
               <div id="sup-chosen" class="sup-chosen"></div>
               <input id="sup-search" type="search" placeholder="🔎 Buscar agente o habilidad…" aria-label="Buscar agente">
+              <div id="sup-spaces" class="sup-chips" role="group" aria-label="Modo de la oficina"></div>
               <div id="sup-pick" class="sup-pick"></div>
             </fieldset>
             <fieldset><legend>3 · Personalízalo</legend>
@@ -200,11 +226,11 @@
           <aside class="sup-side">
             <div id="sup-preview" class="sup-preview" aria-live="polite"></div>
             <button type="submit" class="primary" id="sup-save">Crear super agente</button>
-            <button type="button" id="sup-cancel" hidden>Cancelar edición</button>
+            <button type="button" id="sup-cancel">Cerrar</button>
             <p class="form-error error" role="alert"></p>
           </aside>
         </form>
-        <h3>Tus super agentes</h3>
+        </section>
         <div id="sup-list" class="sup-cards"></div></article>
       <article class="card-sys wide" id="card-spaces" data-g="ajustes"><h2>Modos de la oficina</h2>
         <p class="hint">Cada modo tiene sus agentes, su escenario, su tablero y su bandeja. Apaga el que no uses: no se borra nada y al encenderlo vuelve todo como estaba. Siempre queda al menos uno encendido.</p>

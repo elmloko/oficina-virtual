@@ -1057,18 +1057,23 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       mode: db.orchestration(), modes: ORCH_MODES, leaders: leaderList(), leader: leaderFor(skin),
       supers: listSuperAgents(config.agentsDir), agents: agentsWithSpaces(),
     });
+    /** Super agentes del modo de oficina activo: solo ellos pueden formar equipo ahí. */
+    const activeSupers = () => { const created = db.agentSpaces(); const { active } = db.spaces(); return listSuperAgents(config.agentsDir).filter((s) => agentSpaces(s.name, created).includes(active)); };
     if (method === 'GET' && url.pathname === '/api/orchestration') return send(res, 200, orchState(url.searchParams.get('skin')));
     if (method === 'PUT' && url.pathname === '/api/orchestration') {
       const body = await readJson(req);
       if (!isOrchMode(body.mode)) return send(res, 400, { error: 'Modo de orquestación inválido' });
-      if (body.mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Crea primero al menos un super agente para usar el modo personalizado' });
+      if (body.mode === 'custom' && !activeSupers().length) return send(res, 409, { error: 'Crea primero al menos un super agente para usar el modo personalizado' });
       db.setOrchestration(body.mode);
       db.audit('orchestration.mode', null, body.mode);
       return send(res, 200, orchState(body.skin));
     }
     if (method === 'POST' && url.pathname === '/api/orchestration/supers') {
-      const out = await saveSuperAgent(config.agentsDir, await readJson(req));
+      const body = await readJson(req);
+      const out = await saveSuperAgent(config.agentsDir, body);
       if (out.error) return send(res, out.status, { error: out.error });
+      const { active } = db.spaces(); const from = body.sources.map((n) => agentSpaces(n, db.agentSpaces()));
+      db.setAgentSpace(out.name, from.some((s) => s.includes(active)) ? active : from[0][0]); // trabaja en el modo donde lo creas, salvo que todas sus personalidades sean del otro
       db.audit('super.create', null, out.name);
       broadcast({ type: 'agents-changed' });
       return send(res, 201, orchState());
@@ -1096,9 +1101,10 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       for (const k of ['title', 'description']) if (typeof body[k] === 'string') { const g = guardSecrets(body[k]); body[k] = g.text; vaulted.push(...g.names); } // igual que en una misión: el agente nunca ve la clave
       if (body.title === undefined && typeof body.description === 'string') body.title = titleFrom(body.description); // un solo texto: el título sale de él
       if (typeof body.title !== 'string' || !body.title.trim()) return send(res, 400, { error: 'Cuéntame qué quieres lograr' });
-      const mode = body.orch ?? db.orchestration(); // cómo se organiza el equipo: lo que elijas o, si no dices nada, lo último que usaste
+      const saved = db.orchestration();
+      const mode = body.orch ?? (saved === 'custom' && !activeSupers().length ? 'individual' : saved); // cómo se organiza el equipo: lo que elijas o, si no dices nada, lo último que usaste
       if (!isOrchMode(mode)) return send(res, 400, { error: 'Forma de organizar el equipo inválida' });
-      if (mode === 'custom' && !listSuperAgents(config.agentsDir).length) return send(res, 409, { error: 'Aún no tienes super agentes: crea uno en Sistema → Super agentes o elige otra forma de organizar el equipo' });
+      if (mode === 'custom' && !activeSupers().length) return send(res, 409, { error: 'Aún no tienes super agentes en este modo de la oficina: crea uno en Sistema → Super agentes o elige otra forma de organizar el equipo' });
       const project = body.project || null;
       if (isServerRef(project) && !db.servers().some((s) => `srv:${s.name}` === project)) return send(res, 400, { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' });
       if (project && !isServerRef(project) && !resolveProject(project)) return send(res, 400, { error: 'Proyecto fuera de htdocs o inexistente' });
@@ -1110,7 +1116,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (chain.error) return send(res, 400, { error: chain.error });
       const task = db.createTask({ title: body.title.trim().slice(0, 200), description: body.description ?? '', project, chain: chain.value, agent: 'coordinador', engine: 'claude', mode: 'read', kind: 'objective', orch: orchTag(mode, body.skin) });
       db.updateTask(task.id, { step_opts: JSON.stringify({ engine, model }), ...(body.autorun === true ? { autorun: 1 } : {}) });
-      if (mode !== db.orchestration()) db.setOrchestration(mode); // se recuerda para la próxima
+      if (body.orch && mode !== saved) db.setOrchestration(mode); // se recuerda para la próxima
       db.audit('objective.create', task.id, task.title);
       emit(task.id);
       for (const n of vaulted) runner.log(task.id, 'info', `🔑 Guardé ${n} en tus secretos: el agente solo ve ${placeholder(n)} y la oficina pone el valor al ejecutar.`);
