@@ -443,6 +443,10 @@ export function openDb(file = config.dbFile) {
       try { const v = JSON.parse(q.getSetting.get('servers')?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
     },
     setServers(list) { q.setSetting.run('servers', JSON.stringify(list)); },
+    folders() {
+      try { const v = JSON.parse(q.getSetting.get('folders')?.value ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+    },
+    setFolders(list) { q.setSetting.run('folders', JSON.stringify(list)); },
     setEngineBench(engine, bench) { q.setSetting.run(`${engine}_bench`, JSON.stringify(bench)); },
     /** Modelo que usó la última ejecución sin elección manual: así se sabe cuál es «el predeterminado» de la sesión. */
     defaultSeen() {

@@ -159,27 +159,124 @@ const serverOptions = () => (!noServers() && state.servers?.length
   ? [el('optgroup', { label: '🖥 Servidores (infraestructura)' }, ...state.servers.map((s) => el('option', { value: `srv:${s.name}`, textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` })))]
   : []);
 /**
- * Casillas bajo «¿Dónde?» para usar varios servidores en el mismo chat. El elegido es el principal; los marcados se
- * añaden al valor de su opción (`srv:uno+otro`), así el formulario se envía igual que siempre. Devuelve quien redibuja.
+ * «¿Dónde?» en dos pestañas: 📁 Carpeta (el selector de siempre) y 🖥 Servidores (casillas: uno o varios). El selector sigue
+ * mandando el valor (`srv:uno+otro` va en la opción del primero), así el formulario se envía igual. Devuelve quien redibuja.
  */
 function serverExtras(select) {
-  const box = el('div', { className: 'chks srv-extra' });
-  select.closest('label').after(box);
-  return () => {
-    const opt = select.selectedOptions[0];
-    const servers = state.servers ?? [];
-    for (const o of select.options) if (o !== opt && o.dataset.one) o.value = o.dataset.one; // las demás vuelven a ser de uno
-    box.hidden = !opt?.value.startsWith('srv:') || servers.length < 2;
-    if (box.hidden) { box.replaceChildren(); return; }
-    opt.dataset.one ??= opt.value.split('+')[0];
-    const [main, ...extra] = opt.value.slice(4).split('+');
-    const checks = servers.filter((s) => s.name !== main).map((s) => {
-      const c = el('input', { type: 'checkbox', value: s.name, checked: extra.includes(s.name) });
-      c.onchange = () => { opt.value = `srv:${[main, ...[...box.querySelectorAll('input:checked')].map((x) => x.value)].join('+')}`; };
-      return el('label', { className: 'chk' }, c, el('span', { textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` }));
-    });
-    box.replaceChildren(el('span', { className: 'muted', textContent: select.closest('#routine-form') ? 'Revisar también:' : 'Usar también en este chat:' }), ...checks);
+  const label = select.closest('label');
+  const field = el('div', { className: 'where', id: label.id });
+  field.append(...label.childNodes);
+  label.replaceWith(field);
+  select.setAttribute('aria-label', '¿Dónde?');
+  const folder = el('button', { type: 'button', textContent: '📁 Carpeta' });
+  const srv = el('button', { type: 'button', textContent: '🖥 Servidores' });
+  const tabs = el('div', { className: 'where-tabs', role: 'group' }, folder, srv);
+  const box = el('div', { className: 'chks srv-list' });
+  select.before(tabs);
+  select.after(box);
+  const own = folderAdder(select);
+  box.after(own.node);
+  let inServers = false;
+  const chosen = () => (select.value.startsWith('srv:') ? select.value.slice(4).split('+') : []);
+  const restore = () => { for (const o of select.options) if (o.dataset.one) o.value = o.dataset.one; };
+  const set = (names) => {
+    restore();
+    if (!names.length) select.value = '';
+    else {
+      const opt = [...select.options].find((o) => o.value === `srv:${names[0]}`);
+      opt.dataset.one = opt.value;
+      opt.value = `srv:${names.join('+')}`;
+      opt.selected = true;
+    }
+    select.dispatchEvent(new Event('change', { bubbles: true }));
   };
+  const draw = () => {
+    for (const o of select.options) if (o !== select.selectedOptions[0] && o.dataset.one) o.value = o.dataset.one;
+    const servers = noServers() ? [] : state.servers ?? [];
+    const names = chosen();
+    if (names.length) inServers = true;
+    if (!servers.length) inServers = false;
+    for (const g of select.querySelectorAll('optgroup')) if (g.firstElementChild?.value.startsWith('srv:')) g.hidden = true; // se eligen en su pestaña
+    tabs.hidden = !servers.length;
+    folder.setAttribute('aria-pressed', String(!inServers));
+    srv.setAttribute('aria-pressed', String(inServers));
+    select.hidden = inServers;
+    box.hidden = !inServers;
+    own.draw(!inServers);
+    if (!inServers) return box.replaceChildren();
+    const checks = servers.map((s) => {
+      const c = el('input', { type: 'checkbox', value: s.name, checked: names.includes(s.name) });
+      c.onchange = () => set([...box.querySelectorAll('input:checked')].map((x) => x.value));
+      return el('label', { className: 'chk', title: `${s.host}${s.notes ? ` · ${s.notes}` : ''}` }, c, el('span', { textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` }));
+    });
+    if (!names.length) { const first = checks[0].querySelector('input'); first.required = true; first.setCustomValidity('Marca al menos un servidor, o pasa a «Carpeta»'); }
+    const note = select.closest('#routine-form') ? 'Marca uno o varios. La rutina solo leerá, no cambiará nada.' : 'Marca uno o varios.';
+    box.replaceChildren(...checks, el('span', { className: 'muted', textContent: note }));
+  };
+  folder.onclick = () => {
+    inServers = false;
+    if (chosen().length) {
+      set([]);
+      const mode = select.form?.elements.mode; // sin servidor no tiene sentido seguir en modo infraestructura
+      if (mode && modeLevel(mode) === 'infra') { mode.value = 'read'; mode.dispatchEvent(new Event('change', { bubbles: true })); }
+    }
+    draw();
+  };
+  srv.onclick = () => {
+    inServers = true;
+    if (!chosen().length) set([]);
+    draw();
+  };
+  select.addEventListener('change', () => own.draw(!inServers));
+  select.form?.addEventListener('reset', () => { inServers = false; own.close(); setTimeout(draw); });
+  return draw;
+}
+const folderLabel = (p) => `${p.name.slice(1)} — ${p.path}`;
+/** Bajo el selector de carpeta: añadir cualquier carpeta de este equipo por su ruta, o quitarla de la lista. */
+function folderAdder(select) {
+  const open = el('button', { type: 'button', className: 'mini-link', textContent: '➕ Trabajar en otra carpeta' });
+  const remove = el('button', { type: 'button', className: 'mini-link', textContent: 'Quitar de la lista', title: 'No borra nada del disco' });
+  const input = el('input', { type: 'text', placeholder: 'Pega la ruta, p. ej. C:\\proyectos\\mi-app', ariaLabel: 'Ruta de la carpeta' });
+  const add = el('button', { type: 'button', textContent: 'Agregar' });
+  const row = el('div', { className: 'folder-add', hidden: true }, input, add);
+  const error = el('p', { className: 'error', role: 'alert' });
+  const node = el('div', { className: 'folder-own' }, el('div', { className: 'folder-links' }, open, remove), row, error);
+  const selects = () => [select, $('#new-form').project, $('#routine-form').project];
+  const draw = (visible) => { node.hidden = !visible; remove.hidden = !select.value.startsWith('~'); };
+  const close = () => { row.hidden = true; input.value = ''; error.textContent = ''; };
+  const changed = () => select.dispatchEvent(new Event('change', { bubbles: true }));
+  const submit = async () => {
+    error.textContent = '';
+    add.disabled = true;
+    try {
+      const f = await post('/api/folders', { path: input.value });
+      if (!state.projects.some((p) => p.name === f.name)) state.projects.push(f);
+      for (const s of new Set(selects())) {
+        if ([...s.options].some((o) => o.value === f.name)) continue;
+        let group = s.querySelector('optgroup[label="Mis carpetas"]');
+        if (!group) { group = el('optgroup', { label: 'Mis carpetas' }); s.append(group); }
+        group.append(el('option', { value: f.name, textContent: folderLabel(f) }));
+      }
+      close();
+      select.value = f.name;
+      changed();
+    } catch (e) { error.textContent = e.message; } finally { add.disabled = false; }
+  };
+  open.onclick = () => { row.hidden = !row.hidden; error.textContent = ''; if (!row.hidden) input.focus(); };
+  add.onclick = submit;
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }; // Enter no crea la misión
+  remove.onclick = async () => {
+    const name = select.value;
+    error.textContent = '';
+    try {
+      await api(`/api/folders/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      state.projects = state.projects.filter((p) => p.name !== name);
+      for (const s of new Set(selects())) for (const o of [...s.options]) if (o.value === name) o.remove();
+      select.value = '';
+      changed();
+    } catch (e) { error.textContent = e.message; }
+  };
+  return { node, draw, close };
 }
 /** Si el destino es un servidor, el modo pasa a «infraestructura» (no se puede editar un servidor). */
 /** Permiso real del modo elegido: los modos de trabajo (arreglar, laravel, srv_pull…) traen el suyo en data-level. */
@@ -198,7 +295,7 @@ function infraHint(node, form) {
   node.className = needsServer ? 'error' : 'hint';
   node.textContent = needsServer
     ? (state.servers?.length
-      ? '⚠ Falta el servidor de destino: elígelo en «¿Dónde?» (grupo 🖥 Servidores). Sin él, el agente no puede operar nada.'
+      ? '⚠ Falta el servidor de destino: márcalo en «¿Dónde?», pestaña 🖥 Servidores. Sin él, el agente no puede operar nada.'
       : '⚠ Aún no tienes servidores registrados. Agrégalo en Sistema → Ajustes → Servidores (nombre, host, usuario, entorno) y vuelve aquí a elegirlo en «¿Dónde?».')
     : '🖥 Con un servidor de destino, el agente opera el servidor por SSH. Lo de solo lectura corre solo; lo fuerte (borrar, reiniciar, instalar, permisos, firewall, escribir archivos…) te lo pregunta antes, y en producción también los cambios leves. Vale con cualquier motor.';
 }
@@ -1282,7 +1379,11 @@ function serversDown() {
 function fillSelects() {
   const f = $('#new-form');
   if (f.agent.value !== 'auto' && !state.agents.some((a) => a.name === f.agent.value)) { f.agent.value = 'auto'; updateWho(true); } // el agente fijado ya no existe
-  const projectOptions = () => [el('option', { value: '', textContent: '(sin proyecto)' }), ...state.projects.map((p) => el('option', { value: p.name, textContent: p.docs ? '📄 Documentos — carpeta nueva por tema' : p.name }))];
+  const folderGroup = (label, list) => (list.length ? [el('optgroup', { label }, ...list.map((p) => el('option', { value: p.name, textContent: p.mine ? folderLabel(p) : p.docs ? '📄 Documentos — carpeta nueva por tema' : p.extra ? `${p.name.slice(1)} (solo lectura)` : p.name })))] : []);
+  const projectOptions = () => [el('option', { value: '', textContent: '(ninguna carpeta)' }),
+    ...folderGroup('Proyectos en htdocs', state.projects.filter((p) => !p.docs && !p.extra && !p.mine)),
+    ...folderGroup('Mis carpetas', state.projects.filter((p) => p.mine)),
+    ...folderGroup('Documentos y otras carpetas', state.projects.filter((p) => p.docs || p.extra))];
   f.project.replaceChildren(...projectOptions(), ...serverOptions());
   state.drawServers?.();
   const offE = state.enginesOff ?? [];
@@ -1486,7 +1587,6 @@ function setupForms() {
     $('#tpl-desc').textContent = s ? s.name : t ? `${t.agent} — ${t.description}` : '';
     if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
     drawRoutineServers();
-    if (s) rf.querySelector('.srv-extra').hidden = true; // al cambiar el horario no se toca el destino
     fillWhen((s ?? t)?.spec);
   };
   editRoutine = (id) => openRoutineDialog(() => { rf.dataset.edit = id; syncTpl(); });

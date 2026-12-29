@@ -823,3 +823,19 @@ test('papelera: borrar una misión la guarda con su chat; se restaura y se puede
   assert.equal(app.db.getTask(step.id), undefined);
   assert.ok(!(await call('GET', '/api/trash')).body.items.some((x) => x.id === obj.id));
 });
+
+test('carpetas tuyas: se añaden por su ruta, se puede editar en ellas y no valen rutas amplias o del sistema', async () => {
+  const { checkFolder, setUserFolders } = await import('./registry.js');
+  const { homedir, tmpdir } = await import('node:os');
+  const { mkdtempSync } = await import('node:fs');
+  const home = mkdtempSync(join(tmpdir(), 'casa-'));
+  const mia = mkdtempSync(join(home, 'app-'));
+  for (const bad of ['', 'relativa', '\\\\servidor\\recurso', home, join(home, '..'), join(mia, 'no-existe'), process.env.SystemRoot ?? '/']) assert.ok(checkFolder(bad, home).error, bad);
+  assert.equal(checkFolder(`"${mia}"`, home).path, mia);
+  setUserFolders(() => [{ name: '~mia', path: mia }]);
+  assert.equal(resolveProject('~mia'), mia);
+  assert.equal(resolveProject('~otra'), null);
+  assert.equal(resolveProject('~mia/..'), null);
+  assert.ok(listProjects().find((p) => p.name === '~mia').mine);
+  setUserFolders(() => []);
+});

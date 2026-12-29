@@ -69,8 +69,6 @@ h3 { color: var(--gold); font-size: 12px; letter-spacing: 2px; text-transform: u
 /* herramientas: una línea con lo que hizo; el comando completo se despliega */
 #d-log .tool, #a-log .tool, .h-log .tool { font-size: 11px; opacity: .85; }
 details.tool summary { cursor: pointer; }
-.srv-extra { grid-column: 1 / -1; order: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; }
-.srv-extra[hidden] { display: none; }
 .chat-srv { flex-basis: 100%; font-size: 12px; }
 .chat-srv summary { cursor: pointer; color: var(--muted); }
 .chat-srv .chks { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0 2px; }
@@ -1042,5 +1040,20 @@ dialog.file-view { width: min(1100px, calc(100vw - 24px)); }
 .file-view .modal-foot { align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .file-view .modal-foot .btns { display: flex; gap: 8px; }
 .file-view .modal-foot .btn { padding: 6px 12px; }
-#routine-form .srv-extra { order: 0; }
 html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-nav button[data-set="servidores"] { display: none; }
+/* «¿Dónde?»: carpeta o servidores */
+.where { display: grid; gap: 5px; align-content: start; color: var(--muted); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; }
+.where[hidden], .where-tabs[hidden], .where select[hidden], .srv-list[hidden] { display: none; }
+.where select { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); width: 100%; }
+.where-tabs { display: flex; }
+.where-tabs button { flex: 1; padding: 5px 8px; }
+.where-tabs button[aria-pressed="true"] { background: var(--gold); color: #10131f; }
+.srv-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; max-height: 190px; overflow-y: auto; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.srv-list > .muted { grid-column: 1 / -1; }
+.grid2 > .where, .grid2 > .where ~ label { grid-column: 1 / -1; }
+.folder-own { display: grid; gap: 5px; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.folder-own[hidden], .folder-add[hidden] { display: none; }
+.folder-own p:empty { display: none; }
+.folder-links { display: flex; justify-content: space-between; gap: 8px; }
+.folder-add { display: flex; gap: 6px; }
+.folder-add input { flex: 1; min-width: 0; text-transform: none; letter-spacing: 0; }

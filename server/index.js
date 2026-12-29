@@ -12,7 +12,7 @@ import { route } from './router.js';
 import { SPACES, agentSpaces, agentsIn } from '../public/spaces.js';
 import { installAgents, missingAgents } from './marketing-agents.js';
 import { viewHeaders, parseRange } from './deliverables.js';
-import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef, serverNames, findServers } from './registry.js';
+import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef, serverNames, findServers, setUserFolders, checkFolder } from './registry.js';
 import { ORCH_MODES, isOrchMode, leaderList, leaderFor, orchTag, listSuperAgents, saveSuperAgent, deleteSuperAgent } from './orchestration.js';
 import { exportBundle, readUpload, planImport, applyImport, scanSources, pickScanned, MAX_IMPORT } from './agents-io.js';
 import { insideBase } from './workspace.js';
@@ -151,6 +151,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       : runSshFn({ ...o, sshBin: config.sshBin });
   };
   /** Lo que ve la web de cada servidor: nunca la contraseña, solo si hay una guardada. */
+  setUserFolders(() => db.folders());
   const publicServers = () => db.servers().map((s) => ({ ...s, has_password: !!serverPassword(s.name) }));
   const engineSet = () => new Set(['auto', ...['claude', 'ollama', 'codex'].filter((e) => !db.disabledEngines().includes(e)), ...Object.keys(providers)]);
   /** Recarga los proveedores en el mismo objeto (el runner conserva la referencia). */
@@ -1345,6 +1346,31 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
           if (!r[2] && method === 'DELETE') { meetings.remove(id); return send(res, 200, { ok: true }); }
         }
       } catch (e) { return send(res, e.status ?? 400, { error: e.message }); }
+    }
+
+    // --- carpetas tuyas (además de las de htdocs) ---
+    if (url.pathname === '/api/folders' && method === 'POST') {
+      const { path, base, error } = checkFolder((await readJson(req)).path);
+      if (error) return send(res, 400, { error });
+      const list = db.folders();
+      let folder = list.find((f) => f.path.toLowerCase() === path.toLowerCase());
+      if (!folder) {
+        let name = `~${base}`;
+        for (let i = 2; list.some((f) => f.name.toLowerCase() === name.toLowerCase()); i++) name = `~${base} (${i})`;
+        folder = { name, path };
+        db.setFolders([...list, folder]);
+        db.audit('folders.add', null, path);
+      }
+      return send(res, 201, { ...folder, mine: true });
+    }
+    if ((r = m(/^\/api\/folders\/([^/]+)$/)) && method === 'DELETE') {
+      const name = decodeURIComponent(r[1]);
+      if (!db.folders().some((f) => f.name === name)) return send(res, 404, { error: 'No existe' });
+      if (db.listTasks().some((t) => t.project === name && (['queued', 'running'].includes(t.status) || t.change_state === 'pending'))) return send(res, 409, { error: 'Hay una misión en curso o con cambios sin aplicar en esa carpeta' });
+      if (db.schedules().some((s) => s.project === name)) return send(res, 409, { error: 'Una rutina usa esa carpeta: bórrala antes' });
+      db.setFolders(db.folders().filter((f) => f.name !== name));
+      db.audit('folders.remove', null, name);
+      return send(res, 200, { ok: true });
     }
 
     // --- rutinas ---

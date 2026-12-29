@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve, sep, isAbsolute, basename, dirname, relative } from 'node:path';
+import { homedir } from 'node:os';
 import { config } from './config.js';
 import { parseAgent } from './agents-io.js';
 
@@ -15,6 +16,25 @@ export function findServers(ref, servers) {
 }
 export const isExtraRoot = (name) => typeof name === 'string' && name.startsWith('@');
 export const DOCS_PROJECT = '+Documentos';
+
+// Carpetas que añades tú desde «¿Dónde?» (~Nombre): se puede trabajar en ellas como en un proyecto de htdocs.
+let userFolders = () => [];
+export const setUserFolders = (fn) => { userFolders = fn; };
+const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+const within = (parent, child) => { const r = relative(parent, child); return r === '' || (!r.startsWith('..') && !isAbsolute(r)); };
+
+/** Revisa una ruta escrita por ti. No vale una unidad entera, tu carpeta de usuario completa ni carpetas del sistema u ocultas. */
+export function checkFolder(input, home = homedir()) {
+  const raw = String(input ?? '').trim().replace(/^"(.*)"$/, '$1'); // «Copiar como ruta» de Windows la trae entre comillas
+  if (!raw || !isAbsolute(raw) || /^[\\/]{2}/.test(raw)) return { error: 'Escribe la ruta completa de una carpeta de este equipo, p. ej. C:\\proyectos\\mi-app' };
+  const path = resolve(raw);
+  if (!isDir(path)) return { error: 'Esa carpeta no existe' };
+  const system = [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramData, join(home, 'AppData')].filter(Boolean);
+  if (dirname(path) === path || within(path, home) || system.some((s) => within(s, path)) || path.split(sep).some((s) => s.startsWith('.'))) {
+    return { error: 'Esa carpeta es demasiado amplia o del sistema: elige una carpeta de trabajo concreta' };
+  }
+  return { path, base: basename(path) };
+}
 export const isDocsRoot = (name) => name === DOCS_PROJECT;
 
 /** Proyectos = subcarpetas de htdocs que parecen código (git, artisan o composer.json) + carpetas extra (@Nombre, solo lectura). */
@@ -24,6 +44,7 @@ export function listProjects(root = config.htdocs, extras = config.extraRoots, d
   for (const [name, path] of Object.entries(extras)) {
     if (existsSync(path)) out.push({ name, path, git: false, stack: 'solo lectura', extra: true });
   }
+  for (const f of userFolders()) if (isDir(f.path)) out.push({ name: f.name, path: f.path, git: existsSync(join(f.path, '.git')), stack: 'carpeta tuya', mine: true });
   if (!existsSync(root)) return out;
   for (const name of readdirSync(root)) {
     const dir = join(root, name);
@@ -47,6 +68,10 @@ export function resolveProject(name, root = config.htdocs, extras = config.extra
   if (isExtraRoot(name)) { // solo nombres exactos configurados; nunca subrutas
     const path = Object.hasOwn(extras, name) ? extras[name] : null;
     return path && existsSync(path) && statSync(path).isDirectory() ? resolve(path) : null;
+  }
+  if (name.startsWith('~')) { // solo las carpetas que añadiste, por su nombre exacto
+    const f = userFolders().find((x) => x.name === name);
+    return f && isDir(f.path) ? resolve(f.path) : null;
   }
   const dir = resolve(root, name);
   const base = resolve(root) + sep;
