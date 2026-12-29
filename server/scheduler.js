@@ -1,5 +1,8 @@
 // Rutinas programadas. spec: {type:'daily', time:'HH:MM', days?:[0-6]} | {type:'interval', minutes:N}.
 // Las rutinas desatendidas siempre corren en modo solo lectura (nunca editan sin que estés presente).
+// Sobre un servidor van en modo infraestructura para poder entrar, pero /api/infra/exec solo les deja leer.
+import { isServerRef } from './registry.js';
+
 export function validateSpec(spec) {
   if (!spec || typeof spec !== 'object') return 'Programación inválida';
   if (spec.type === 'interval') {
@@ -48,7 +51,7 @@ export function createScheduler({ db, runner, emit, now = () => new Date(), logg
 
   function runSchedule(s) {
     log.info(`Rutina «${s.name}» lanzada`);
-    const task = db.createTask({ title: s.title, description: s.description, project: s.project, agent: s.agent, engine: s.engine, mode: 'read', schedule_id: s.id, space: s.space });
+    const task = db.createTask({ title: s.title, description: s.description, project: s.project, agent: s.agent, engine: s.engine, mode: isServerRef(s.project) ? 'infra' : 'read', schedule_id: s.id, space: s.space });
     db.audit('schedule.run', task.id, `${s.name}`);
     emit(task.id);
     try { runner.enqueue(task.id); } catch (e) { db.addEvent(task.id, 'error', e.message); log.warn(`Rutina «${s.name}»: no se pudo encolar (${e.message})`); }

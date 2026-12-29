@@ -326,6 +326,27 @@ test('varios servidores en una misión: cada comando dice en cuál corre y cada 
   app.runner.cancel(t.id);
 });
 
+test('rutina sobre servidores: entra solo a leer, aunque el servidor tenga «Permitir todo»', async () => {
+  const agent = listAgents()[0].name;
+  await call('PUT', '/api/servers', { servers: [{ name: 'noche', host: '10.5.0.1', env: 'dev', allow_all: true }] });
+  const spec = { type: 'daily', time: '03:00' };
+  assert.equal((await call('POST', '/api/schedules', { name: 'x', title: 'x', agent, project: 'srv:nada', spec })).status, 400);
+  const s = (await call('POST', '/api/schedules', { name: 'Chequeo', title: 'Chequeo', description: 'mira el disco', agent, engine: 'claude', project: 'srv:noche', spec })).body;
+  const t = (await call('POST', `/api/schedules/${s.id}/run`)).body;
+  assert.equal(t.mode, 'infra');
+  const token = await waitFor(() => app.runner.infraToken(t.id));
+  const exec = (command) => call('POST', '/api/infra/exec', { task_id: t.id, token, command });
+  sshCalls.length = 0;
+  assert.equal((await exec('df -h')).body.ok, true);
+  for (const c of ['mkdir /tmp/a', 'rm -rf /tmp/a']) assert.equal((await exec(c)).body.denied, true, c);
+  assert.deepEqual(sshCalls.map((c) => c.command), ['df -h']);
+  assert.equal((await call('GET', '/api/approvals')).body.length, 0);
+  app.runner.cancel(t.id);
+  assert.equal((await call('PUT', '/api/servers', { servers: [] })).status, 409); // lo usa una rutina
+  await call('DELETE', `/api/schedules/${s.id}`);
+  assert.equal((await call('PUT', '/api/servers', { servers: [] })).status, 200);
+});
+
 test('probar conexión: corre solo un comando fijo de lectura y dice si conectó', async () => {
   await call('PUT', '/api/servers', { servers: [{ name: 'ping web', host: '10.4.0.1', env: 'prod' }] });
   sshCalls.length = 0;

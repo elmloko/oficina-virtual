@@ -153,7 +153,9 @@ function showView(v) {
 // ---------- Servidores (modo infraestructura): el agente planifica y tú entras a ejecutar ----------
 const ENV_ES = { prod: 'producción', staging: 'pruebas', dev: 'desarrollo' };
 /** Grupo «Servidores» para el selector de proyecto de Nueva misión. */
-const serverOptions = () => (state.servers?.length
+/** Los servidores son cosa de la oficina de sistemas: en marketing no se ofrecen. */
+const noServers = () => state.space === 'marketing';
+const serverOptions = () => (!noServers() && state.servers?.length
   ? [el('optgroup', { label: '🖥 Servidores (infraestructura)' }, ...state.servers.map((s) => el('option', { value: `srv:${s.name}`, textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` })))]
   : []);
 /**
@@ -176,7 +178,7 @@ function serverExtras(select) {
       c.onchange = () => { opt.value = `srv:${[main, ...[...box.querySelectorAll('input:checked')].map((x) => x.value)].join('+')}`; };
       return el('label', { className: 'chk' }, c, el('span', { textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` }));
     });
-    box.replaceChildren(el('span', { className: 'muted', textContent: 'Usar también en este chat:' }), ...checks);
+    box.replaceChildren(el('span', { className: 'muted', textContent: select.closest('#routine-form') ? 'Revisar también:' : 'Usar también en este chat:' }), ...checks);
   };
 }
 /** Si el destino es un servidor, el modo pasa a «infraestructura» (no se puede editar un servidor). */
@@ -1290,7 +1292,8 @@ function fillSelects() {
   const shown = engines.filter(([v]) => !down.has(v)); // los de servidor apagado no se muestran
   f.engine.replaceChildren(...shown.map(([v, t]) => el('option', { value: v, textContent: t })));
   f.engine.value = shown.some(([v]) => v === keep) ? keep : 'auto'; // si el elegido se apagó, vuelve a Auto
-  $('#routine-form').project.replaceChildren(...projectOptions());
+  $('#routine-form').project.replaceChildren(...projectOptions(), ...serverOptions());
+  state.drawRoutineServers?.();
   $('#routine-form').template.replaceChildren(el('option', { value: '', textContent: '✍ Cero (la escribo yo)' }), ...state.templates.map((t) => el('option', { value: t.id, textContent: `${t.name}${t.needsProject ? ' (requiere proyecto)' : ''}` })));
   const names = new Set(state.agents.map((a) => a.name));
   const reviewers = REVIEWERS.filter(([n]) => names.has(n));
@@ -1455,6 +1458,9 @@ function setupForms() {
   taskForm.description.addEventListener('input', () => updateWho());
   taskForm.addEventListener('reset', () => setTimeout(() => { if ($('#new-dialog').open) return; delete taskForm.dataset.engineAuto; syncHint(); syncCrew(); taskForm.agent.value = 'auto'; updateWho(true); syncAdvSummary(); $('#new-adv').open = false; fillOrch(orch.data?.mode); }));
   const rf = $('#routine-form');
+  const drawRoutineServers = serverExtras(rf.project);
+  state.drawRoutineServers = drawRoutineServers;
+  rf.project.onchange = () => drawRoutineServers();
   const syncWhen = () => {
     const freq = rf.freq.value;
     const show = { time: freq !== 'interval', interval: freq === 'interval', days: freq === 'days' };
@@ -1479,6 +1485,8 @@ function setupForms() {
     $('#routine-go').textContent = s ? 'Guardar horario' : 'Crear rutina';
     $('#tpl-desc').textContent = s ? s.name : t ? `${t.agent} — ${t.description}` : '';
     if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
+    drawRoutineServers();
+    if (s) rf.querySelector('.srv-extra').hidden = true; // al cambiar el horario no se toca el destino
     fillWhen((s ?? t)?.spec);
   };
   editRoutine = (id) => openRoutineDialog(() => { rf.dataset.edit = id; syncTpl(); });
@@ -1586,10 +1594,11 @@ const whenSpec = (f) => specOf({ freq: f.freq.value, time: f.time.value, every: 
 function renderRoutines() {
   const box = $('#routines');
   box.replaceChildren();
-  if (!state.schedules.length) { box.append(el('p', { className: 'hint', textContent: 'Aún no hay rutinas. Escribe la tuya o crea una desde una plantilla.' })); return; }
-  for (const s of state.schedules) {
+  const schedules = state.schedules.filter((s) => !(noServers() && s.project?.startsWith('srv:')));
+  if (!schedules.length) { box.append(el('p', { className: 'hint', textContent: 'Aún no hay rutinas. Escribe la tuya o crea una desde una plantilla.' })); return; }
+  for (const s of schedules) {
     const row = el('div', { className: 'row' });
-    const info = el('div', {}, el('strong', { textContent: s.name }), el('div', { className: 'hint', textContent: `${s.agent} · ${s.project || 'sin proyecto'} · ${describeSpec(s.spec)} · ${s.next_run ? `próxima: ${new Date(s.next_run).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'en pausa'}` }));
+    const info = el('div', {}, el('strong', { textContent: s.name }), el('div', { className: 'hint', textContent: `${s.agent} · ${s.project?.startsWith('srv:') ? `🖥 ${s.project.slice(4).split('+').join(', ')}` : s.project || 'sin proyecto'} · ${describeSpec(s.spec)} · ${s.next_run ? `próxima: ${new Date(s.next_run).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'en pausa'}` }));
     const toggle = el('button', { textContent: s.enabled ? 'Pausar' : 'Activar' });
     toggle.onclick = guard(async () => { await api(`/api/schedules/${s.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !s.enabled }) }); await refreshState(); });
     const now = el('button', { textContent: 'Ejecutar ahora' });
@@ -1888,7 +1897,8 @@ function renderSystem() {
   }) : [el('p', { className: 'hint', textContent: 'Aún no hay misiones. Crea una con «+ Nueva misión».' })]));
 
   // rutinas
-  $('#sys-schedules').replaceChildren(...(s.schedules.length ? s.schedules : [null]).map((r) => r
+  const nextOnes = s.schedules.filter((r) => !(noServers() && state.schedules.find((x) => x.id === r.id)?.project?.startsWith('srv:')));
+  $('#sys-schedules').replaceChildren(...(nextOnes.length ? nextOnes : [null]).map((r) => r
     ? el('div', { className: 'mini' }, span(`${r.enabled ? '' : '⏸ '}${r.name}`), el('span', { className: 'muted', textContent: r.next_run ? `próxima ${new Date(r.next_run).toLocaleString()}` : 'pausada' }))
     : el('p', { className: 'hint', textContent: 'Sin rutinas programadas.' })));
 
@@ -2631,6 +2641,7 @@ const SET_KEY = 'oficina.settab';
 function setSettingsTopic(topic) {
   const buttons = [...document.querySelectorAll('.set-nav button')];
   if (!buttons.some((b) => b.dataset.set === topic)) topic = 'general';
+  if (topic === 'servidores' && noServers()) topic = 'general';
   for (const b of buttons) b.setAttribute('aria-current', String(b.dataset.set === topic));
   for (const c of document.querySelectorAll('.card-sys[data-set]')) c.hidden = c.dataset.set !== topic;
   $('#view-system').scrollTop = 0;
@@ -2743,11 +2754,15 @@ function applySpaces(spaces, agents = state.allAgents) {
     if ($('#inbox-chat')) { inbox.open = null; inbox.sig = ''; inbox.chatSig = ''; $('#inbox-chat').hidden = true; $('#inbox-list').hidden = false; }
     for (const k of ['agent', 'project', 'status', 'q']) { boardFilter[k] = ''; $(`#f-${k}`).value = ''; }
     paintStage();
+    if (noServers() && $('.set-nav button[data-set="servidores"][aria-current="true"]')) setSettingsTopic('general');
     filesUi.setSpace(next);
     renderOrch();
     agentsUi.selected.clear();
     if (document.querySelector('#view-system')?.dataset.tab === 'agentes') renderAgentsCard();
   }
+  const example = $('#new-form').description;
+  example.dataset.sistemas ??= example.placeholder;
+  example.placeholder = noServers() ? 'Ej.: Quiero una campaña para el lanzamiento del mes que viene. Dime a quién apuntar, en qué redes y con qué mensajes.' : example.dataset.sistemas;
   for (const n of document.querySelectorAll('#new-form [data-space]')) n.hidden = n.dataset.space !== state.space; // modos de trabajo propios de cada oficina
   const mode = $('#new-form').mode;
   if (mode.selectedOptions[0]?.closest('[hidden]')) { mode.value = 'read'; mode.dispatchEvent(new Event('change', { bubbles: true })); }

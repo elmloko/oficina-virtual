@@ -619,6 +619,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       for (const srv of targets) lines.push(`Servidor objetivo: ${srv.name} — ${srv.user ? `${srv.user}@` : ''}${srv.host}:${srv.port} · entorno ${srv.env}${srv.notes ? ` · notas: ${srv.notes}` : ''}`);
       if (targets.some((s) => s.env === 'prod')) lines.push('ES PRODUCCIÓN: máxima cautela, cambios pequeños y reversibles, ventana de mantenimiento si hay riesgo de corte, y backup previo obligatorio.');
     }
+    if (live && task.schedule_id) lines.push('ES UNA RUTINA y corre sin nadie delante: ejecuta SOLO comandos de lectura (los demás se rechazan sin preguntar). Termina con un informe de lo que viste y, si hay que cambiar algo, proponlo sin hacerlo.');
     return lines.join('\n');
   }
 

@@ -1042,3 +1042,5 @@ dialog.file-view { width: min(1100px, calc(100vw - 24px)); }
 .file-view .modal-foot { align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .file-view .modal-foot .btns { display: flex; gap: 8px; }
 .file-view .modal-foot .btn { padding: 6px 12px; }
+#routine-form .srv-extra { order: 0; }
+html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-nav button[data-set="servidores"] { display: none; }

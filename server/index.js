@@ -358,7 +358,8 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     if (!engineSet().has(s.engine)) return { error: 'Motor inválido' };
     const specErr = validateSpec(s.spec);
     if (specErr) return { error: specErr };
-    if (s.project && !resolveProject(s.project)) return { error: 'Proyecto fuera de htdocs o inexistente' };
+    if (isServerRef(s.project)) { if (!findServers(s.project, db.servers())) return { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' }; }
+    else if (s.project && !resolveProject(s.project)) return { error: 'Proyecto fuera de htdocs o inexistente' };
     if (tpl?.needsProject && !s.project) return { error: 'Esta plantilla requiere un proyecto' };
     return { value: s };
   }
@@ -924,6 +925,11 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       let { tier, reason, critical } = classify(command.replace(PLACEHOLDER_RE, 'VALOR'), { ignoreSecrets: direct || output !== 'agent' }); // Directo: leer un .env es lectura normal
       if (exp.used.length && tier !== 'strong') { tier = 'strong'; reason = `usa ${exp.used.join(', ')} (la oficina pone el valor al ejecutar; el modelo no lo ve)`; } // usar un secreto siempre se revisa (podría enviarlo fuera)
       else if (exp.used.length) reason = `${reason} · usa ${exp.used.join(', ')}`;
+      // Una rutina corre sola: en un servidor solo lee, aunque esté en «Permitir todo». Si tú le respondes en el chat, ya estás presente.
+      if (task.schedule_id && tier !== 'read' && !db.events(task.id).some((e) => e.kind === 'user')) {
+        runner.log(task.id, 'info', `✕ No se ejecutó en ${server.name} (una rutina solo lee): ${command.slice(0, 300)} — ${reason}`);
+        return send(res, 200, { ok: false, denied: true, note: 'es una rutina y solo puede leer: no lo intentes de otra forma, déjalo anotado en tu informe' });
+      }
       const wouldAsk = needsApproval(tier, server.env);
       const allowAll = !!task.allow_all || server.allow_all === true; // «Permitir todo» en la misión o en el servidor
       const ask = wouldAsk && !allowAll;
@@ -1066,6 +1072,8 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       const busy = new Set([...used].flatMap(serverNames));
       const gone = db.servers().find((s) => busy.has(s.name) && !value.some((v) => v.name === s.name));
       if (gone) return send(res, 409, { error: `«${gone.name}» tiene una misión en curso: espera a que termine` });
+      const routine = db.schedules().find((s) => isServerRef(s.project) && serverNames(s.project).some((n) => !value.some((v) => v.name === n)));
+      if (routine) return send(res, 409, { error: `La rutina «${routine.name}» usa ese servidor: bórrala antes de quitarlo` });
       const before = db.servers();
       // la huella fijada se conserva mientras no cambie el host o el puerto
       const merged = value.map((v) => { const o = before.find((b) => b.name === v.name); return o?.hostkey && o.host === v.host && o.port === v.port ? { ...v, hostkey: o.hostkey } : v; });
@@ -1353,7 +1361,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
           const probe = scheduleFrom({ ...body, agent: listAgents()[0]?.name });
           if (probe.error) return send(res, 400, { error: probe.error }); // valida antes de consultar a Claude
           const space = db.spaces().active;
-          try { choice = await dispatcher.choose({ title: body.title, description: text, project: body.project || null, mode: 'read', space }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
+          try { choice = await dispatcher.choose({ title: body.title, description: text, project: body.project || null, mode: isServerRef(body.project) ? 'infra' : 'read', space }); } catch (e) { return send(res, 409, { error: `No se pudo elegir agente: ${e.message}` }); }
           if (choice.created) { if (space !== 'sistemas') db.setAgentSpace(choice.created.name, space); db.audit('agent.create', null, `${choice.created.name}: ${choice.created.description}`); broadcast({ type: 'agents-changed' }); }
           body = { ...body, agent: choice.agent, ...(choice.title ? { title: choice.title, name: choice.title } : {}) };
         }
