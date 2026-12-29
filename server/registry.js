@@ -5,6 +5,14 @@ import { parseAgent } from './agents-io.js';
 
 /** Destino «servidor» (modo infraestructura): `srv:nombre`. No es una carpeta: el agente no se conecta, solo planifica. */
 export const isServerRef = (name) => typeof name === 'string' && name.startsWith('srv:');
+/** Una misión puede operar varios servidores: `srv:uno+otro` («+» no está permitido en un nombre). */
+export const serverNames = (ref) => (isServerRef(ref) ? ref.slice(4).split('+') : []);
+/** Los servidores registrados de ese destino; null si no es un servidor, falta alguno o está repetido. */
+export function findServers(ref, servers) {
+  const names = serverNames(ref);
+  const found = names.map((n) => servers.find((s) => s.name === n));
+  return names.length && new Set(names).size === names.length && found.every(Boolean) ? found : null;
+}
 export const isExtraRoot = (name) => typeof name === 'string' && name.startsWith('@');
 export const DOCS_PROJECT = '+Documentos';
 export const isDocsRoot = (name) => name === DOCS_PROJECT;

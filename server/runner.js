@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { config } from './config.js';
-import { resolveProject, listAgents, agentInstructions, listProjects, isDocsRoot, isServerRef } from './registry.js';
+import { resolveProject, listAgents, agentInstructions, listProjects, isDocsRoot, isServerRef, serverNames, findServers } from './registry.js';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -149,7 +149,7 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
    * mientras trabaja un paso. Quien pausa para consultar a un colega
    * conserva su turno (carry). Devuelve la misión que lo ocupa. (Dos misiones sueltas tuyas siguen sin esperarse.)
    */
-  const serverBusy = (task) => (isServerRef(task.project) ? db.listTasks().find((t) => t.id !== task.id && (t.status === 'running' || (t.status === 'queued' && carry.has(t.id))) && t.project === task.project && infraLive(t) && (t.parent_id || task.parent_id)) : null);
+  const serverBusy = (task) => (isServerRef(task.project) ? db.listTasks().find((t) => t.id !== task.id && (t.status === 'running' || (t.status === 'queued' && carry.has(t.id))) && serverNames(t.project).some((n) => serverNames(task.project).includes(n)) && infraLive(t) && (t.parent_id || task.parent_id)) : null);
 
   function pump() {
     if (paused) return;
@@ -580,12 +580,13 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
 
   /** Reglas del modo infraestructura: el usuario entra a los servidores; el agente solo planifica y entrega comandos. */
   function infraPrompt(task) {
-    const srv = isServerRef(task.project) ? db.servers().find((s) => `srv:${s.name}` === task.project) : null;
+    const targets = findServers(task.project, db.servers()) ?? [];
+    const many = targets.length > 1;
     const live = infraLive(task);
     // Claude Code y Codex llaman al script de la oficina; los motores de chat piden la acción «comando» (toolloop.js).
     const shell = ['claude', 'codex'].includes(task.engine);
-    const tool = (flag, cmd) => (shell ? `node ${INFRA_TOOL}${flag ? ` ${flag}` : ''} "${cmd}"`
-      : `la acción {"herramienta":"comando","comando":"${cmd}"${flag === '--solo-usuario' ? ',"salida":"solo_usuario"' : flag ? ',"salida":"guardar_secreto","nombre":"NOMBRE"' : ''}}`);
+    const tool = (flag, cmd) => (shell ? `node ${INFRA_TOOL}${many ? ' --servidor "<NOMBRE>"' : ''}${flag ? ` ${flag}` : ''} "${cmd}"`
+      : `la acción {"herramienta":"comando"${many ? ',"servidor":"<NOMBRE>"' : ''},"comando":"${cmd}"${flag === '--solo-usuario' ? ',"salida":"solo_usuario"' : flag ? ',"salida":"guardar_secreto","nombre":"NOMBRE"' : ''}}`);
     const lines = live ? ['--- Modo infraestructura (con ejecución) ---',
       'Puedes operar el servidor de destino ejecutando comandos con ESTA herramienta, un comando por llamada:',
       `  ${tool('', '<comando>')}`,
@@ -613,9 +614,10 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
       '5. Riesgos y qué respaldo hacer antes. Usa --dry-run / plan siempre que exista.',
       secretsDirect() ? 'Si el usuario te da contraseñas o tokens, úsalos tal cual en los comandos que le entregas; si te pide ver parámetros, muéstraselos.'
         : 'Nunca escribas ni pidas contraseñas, claves o tokens: usa variables de entorno o el gestor de secretos.'];
-    if (srv) {
-      lines.push(`Servidor objetivo: ${srv.name} — ${srv.user ? `${srv.user}@` : ''}${srv.host}:${srv.port} · entorno ${srv.env}${srv.notes ? ` · notas: ${srv.notes}` : ''}`);
-      if (srv.env === 'prod') lines.push('ES PRODUCCIÓN: máxima cautela, cambios pequeños y reversibles, ventana de mantenimiento si hay riesgo de corte, y backup previo obligatorio.');
+    if (targets.length) {
+      if (many) lines.push(`Tienes ${targets.length} servidores en esta misión. En CADA comando indica en cuál corre; no mezcles los resultados de uno con otro y di siempre de qué servidor hablas.`);
+      for (const srv of targets) lines.push(`Servidor objetivo: ${srv.name} — ${srv.user ? `${srv.user}@` : ''}${srv.host}:${srv.port} · entorno ${srv.env}${srv.notes ? ` · notas: ${srv.notes}` : ''}`);
+      if (targets.some((s) => s.env === 'prod')) lines.push('ES PRODUCCIÓN: máxima cautela, cambios pequeños y reversibles, ventana de mantenimiento si hay riesgo de corte, y backup previo obligatorio.');
     }
     return lines.join('\n');
   }
@@ -629,7 +631,8 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
         task.project && !isServerRef(task.project) && `El usuario eligió el proyecto «${task.project}»: úsalo como "project" en los pasos que lean o cambien sus archivos.`,
         await promptSection(attachmentsDir, db.attachments(task.id), task.engine)].filter(Boolean).join('\n');
       const orch = parseOrchTag(task.orch);
-      const server = isServerRef(task.project) ? db.servers().find((s) => `srv:${s.name}` === task.project) : null;
+      const targets = findServers(task.project, db.servers());
+      const server = targets ? { name: serverNames(task.project).join('+'), env: targets.some((s) => s.env === 'prod') ? 'prod' : targets[0].env } : null;
       if (isServerRef(task.project) && !server) throw new Error('El servidor de destino ya no está registrado');
       if (orch.mode === 'synced') return buildSyncedPrompt(objective, rosterOf(task), registry.listProjects(), orch.leader, server);
       if (orch.mode === 'custom') return buildCustomPrompt(objective, superRoster(task), registry.listProjects(), server);
@@ -708,8 +711,9 @@ export function createRunner(db, emit, { spawnFn = spawn, fetchFn = fetch, regis
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--permission-mode', full ? 'bypassPermissions' : live ? 'default' : task.mode === 'edit' ? 'acceptEdits' : 'plan'];
     if (full && !repo) args.push('--add-dir', homedir()); // sin proyecto: tu carpeta de usuario es su sitio de trabajo
-    // Infraestructura: solo puede leer archivos y usar la herramienta de la oficina (nada de editar ni de Bash libre).
-    if (live) args.push('--allowedTools', 'Read', 'Grep', 'Glob', `Bash(node ${INFRA_TOOL}:*)`);
+    // Infraestructura: solo puede leer archivos y usar la herramienta de la oficina (nada de editar ni de shell libre).
+    // En Windows el agente puede lanzarla con Bash o con PowerShell: se autoriza el mismo comando en ambos.
+    if (live) args.push('--allowedTools', 'Read', 'Grep', 'Glob', `Bash(node ${INFRA_TOOL}:*)`, `PowerShell(node ${INFRA_TOOL}:*)`);
     const env = childEnv();
     if (live) Object.assign(env, { OFICINA_URL: officeUrl(), OFICINA_TASK: String(task.id), OFICINA_TOKEN: issueInfraToken(task) });
     if (task.kind !== 'objective') args.push('--agent', task.agent);

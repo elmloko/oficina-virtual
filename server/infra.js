@@ -3,7 +3,10 @@
 // - needsApproval(): lo fuerte siempre te lo pregunta; los cambios leves solo corren solos fuera de producción.
 // - runSsh(): ejecuta con tus llaves SSH (BatchMode: nunca pide ni guarda contraseñas) y sin shell local.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Client } from 'ssh2';
 
 /** Variable de .env donde vive la contraseña de un servidor (codificada en base64; nunca llega al modelo ni a la web). */
@@ -211,15 +214,39 @@ export function runSsh2({ server, command, stdin = null, password, pinned = null
 export function runSsh({ server, command, stdin = null, spawnFn = spawn, sshBin = 'ssh', timeoutMs = SSH_TIMEOUT_MS }) {
   const target = `${server.user ? `${server.user}@` : ''}${server.host}`;
   const args = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-p', String(server.port || 22), '--', target, command];
+  return runClient({ bin: sshBin, args, stdin, spawnFn, timeoutMs, missing: 'No se encontró «ssh» en este equipo (instala el cliente OpenSSH de Windows)' });
+}
+
+/**
+ * Ejecuta el comando con plink (PuTTY). Con llave: la de Pageant o la de la sesión de PuTTY. Con contraseña guardada:
+ * se pasa en un archivo temporal que se borra al terminar (nunca en la línea de comandos).
+ * La huella la comprueba PuTTY: en modo -batch un servidor que aún no conoce se rechaza.
+ */
+export async function runPlink({ server, command, stdin = null, password = null, spawnFn = spawn, plinkBin = 'plink', timeoutMs = SSH_TIMEOUT_MS }) {
+  const target = `${server.user ? `${server.user}@` : ''}${server.host}`;
+  const pwFile = password ? join(tmpdir(), `oficina-${randomBytes(12).toString('hex')}.tmp`) : null;
+  try {
+    if (pwFile) writeFileSync(pwFile, password, { mode: 0o600, flag: 'wx' });
+    const args = ['-ssh', '-batch', '-P', String(server.port || 22), ...(server.hostkey ? ['-hostkey', server.hostkey] : []), ...(pwFile ? ['-pwfile', pwFile] : []), target, command];
+    const r = await runClient({ bin: plinkBin, args, stdin, spawnFn, timeoutMs, missing: 'No se encontró «plink» en este equipo (instala PuTTY o define PLINK_BIN en .env)' });
+    if (r.code !== 0 && /host key/i.test(r.stderr)) r.stderr += `\nPuTTY no tiene confirmada la huella de este servidor. Ejecuta una vez en tu terminal: plink -P ${server.port || 22} ${target} exit, verifica la huella y acéptala.`;
+    return r;
+  } finally {
+    if (pwFile) rmSync(pwFile, { force: true });
+  }
+}
+
+/** Lanza el cliente (ssh o plink) sin shell local y recoge la salida. */
+function runClient({ bin, args, stdin, spawnFn, timeoutMs, missing }) {
   return new Promise((resolve) => {
     let out = ''; let err = ''; let timedOut = false; let done = false;
-    const child = spawnFn(sshBin, args, { stdio: [stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawnFn(bin, args, { stdio: [stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
     if (stdin != null) { child.stdin?.on('error', () => {}); child.stdin?.end(stdin); } // secretos por stdin: no aparecen en la línea de comandos
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
     const finish = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
     child.stdout.on('data', (d) => { if (out.length < OUT_CAP * 2) out += d; });
     child.stderr.on('data', (d) => { if (err.length < OUT_CAP * 2) err += d; });
-    child.on('error', (e) => finish({ code: -1, stdout: '', stderr: e.code === 'ENOENT' ? 'No se encontró «ssh» en este equipo (instala el cliente OpenSSH de Windows)' : e.message, timedOut: false }));
+    child.on('error', (e) => finish({ code: -1, stdout: '', stderr: e.code === 'ENOENT' ? missing : e.message, timedOut: false }));
     child.on('close', (code) => finish({ code: timedOut ? -1 : code, stdout: cap(out), stderr: cap(err), timedOut }));
   });
 }

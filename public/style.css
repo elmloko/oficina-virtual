@@ -66,6 +66,17 @@ h3 { color: var(--gold); font-size: 12px; letter-spacing: 2px; text-transform: u
 #d-log { display: grid; gap: 4px; max-height: 40vh; overflow: auto; border: 2px solid var(--line); padding: 8px; background: #000; }
 #d-log div { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 #d-log .tool { color: var(--blue); }
+/* herramientas: una línea con lo que hizo; el comando completo se despliega */
+#d-log .tool, #a-log .tool, .h-log .tool { font-size: 11px; opacity: .85; }
+details.tool summary { cursor: pointer; }
+.srv-extra { grid-column: 1 / -1; order: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; }
+.srv-extra[hidden] { display: none; }
+.chat-srv { flex-basis: 100%; font-size: 12px; }
+.chat-srv summary { cursor: pointer; color: var(--muted); }
+.chat-srv .chks { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0 2px; }
+#d-log time, #a-log time, .h-log time { color: var(--muted); font-size: 10px; letter-spacing: 0; margin-right: 6px; }
+#d-log .who time, #a-log .who time, .h-log .who time { margin-right: 0; }
+details.tool pre { margin: 3px 0 4px 14px; padding: 4px 8px; border-left: 1px solid var(--line); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 #d-log .error { color: var(--red); }
 #d-log .info { color: var(--gold); }
 /* quién habla: tú (verde, a la derecha, clic para reutilizar) y el agente (con su nombre y modelo) */
@@ -666,11 +677,15 @@ em.kind.k-net { color: var(--blue); border-color: var(--blue); }
 
 .srv-item { border-bottom: 1px solid var(--line); }
 .srv-item .srv-row { border-bottom: 0; }
-.srv-btns { display: flex; gap: 6px; }
+.srv-btns { display: flex; gap: 6px; flex-wrap: wrap; grid-column: 1 / -1; justify-content: flex-end; } /* en su propia fila: no aplastan los datos del servidor */
+.srv-test { font-size: 12px; padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.srv-test.ok { color: var(--green); }
+.srv-test.fail { color: var(--red); }
 .srv-pw { display: flex; gap: 6px; padding: 0 0 8px 0; }
 .srv-pw input { flex: 1; max-width: 320px; }
 .srv-pw[hidden] { display: none; }
-.srv-row { display: grid; grid-template-columns: 110px 140px 1fr auto; gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.srv-form input[readonly] { opacity: .6; }
+.srv-row { display: grid; grid-template-columns: 110px 140px minmax(0, 1fr); gap: 6px 10px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .srv-row .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-form { display: grid; grid-template-columns: 1.1fr 1.2fr .9fr 1fr 70px 120px 1.6fr auto; gap: 6px; margin-top: 10px; }
 @media (max-width: 900px) { .srv-form, .srv-row { grid-template-columns: 1fr 1fr; } }
@@ -785,7 +800,7 @@ em.cat-task { color: var(--gold); border-color: var(--gold); } em.cat-sys { colo
 #drawer .d-left #d-actions button { flex: 1 1 auto; font-size: 12px; }
 #drawer .d-left .instr { max-height: 34vh; overflow: auto; margin: 0; }
 #drawer .d-left #d-steps, #drawer .d-left #d-changes, #drawer .d-left #d-comms { max-height: 22vh; }
-#drawer .d-right { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px; }
+#drawer .d-right { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 2fr) auto minmax(0, 3fr); gap: 4px; } /* el resultado manda: más alto que el registro */
 #drawer .d-right h3 { margin: 0; }
 #drawer .d-right #d-log, #drawer .d-right #d-result { min-height: 0; max-height: none; }
 @media (max-width: 900px) {

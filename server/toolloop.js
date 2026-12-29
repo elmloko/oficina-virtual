@@ -177,7 +177,7 @@ export function infraTools({ url, taskId, token, fetchFn = fetch }) {
     const output = a.salida === 'solo_usuario' ? 'user' : a.salida === 'guardar_secreto' ? 'secret' : 'agent';
     const res = await fetchFn(`${url}/api/infra/exec`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task_id: taskId, token, command: a.comando, output, secret_name: output === 'secret' ? a.nombre : null }),
+      body: JSON.stringify({ task_id: taskId, token, command: a.comando, server: a.servidor, output, secret_name: output === 'secret' ? a.nombre : null }),
       signal: AbortSignal.timeout(20 * 60_000), // incluye lo que tarde el usuario en aprobar
     });
     const r = await res.json().catch(() => ({}));

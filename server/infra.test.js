@@ -275,3 +275,65 @@ test('«Permitir todo»: por misión (aprueba lo pendiente y se apaga al termina
   assert.equal((await call('POST', `/api/tasks/${plano.id}/allow-all`, { enabled: true })).status, 400); // solo misiones de infraestructura
   await call('PUT', '/api/servers', { servers: [] });
 });
+
+test('runPlink: modo -batch, la contraseña va en un archivo temporal que se borra, nunca en los argumentos', async () => {
+  const { runPlink } = await import('./infra.js');
+  const { EventEmitter } = await import('node:events');
+  const { existsSync, readFileSync } = await import('node:fs');
+  let seen;
+  const spawnFn = (cmd, args) => {
+    const file = args[args.indexOf('-pwfile') + 1];
+    seen = { cmd, args, file, content: readFileSync(file, 'utf8') };
+    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  };
+  const r = await runPlink({ server: { host: '10.0.0.5', user: 'deploy', port: 2222 }, command: 'uptime', password: 'clave-1', spawnFn });
+  assert.equal(r.code, 0);
+  assert.equal(seen.cmd, 'plink');
+  assert.ok(seen.args.includes('-batch'));
+  assert.deepEqual(seen.args.slice(-2), ['deploy@10.0.0.5', 'uptime']);
+  assert.equal(seen.content, 'clave-1');
+  assert.ok(!seen.args.includes('clave-1'));
+  assert.equal(existsSync(seen.file), false);
+});
+
+test('varios servidores en una misión: cada comando dice en cuál corre y cada uno pide permiso según su entorno', async () => {
+  const agent = listAgents()[0].name;
+  await call('PUT', '/api/servers', { servers: [{ name: 'uno', host: '10.3.0.1', env: 'dev' }, { name: 'dos prod', host: '10.3.0.2', env: 'prod' }] });
+  assert.equal((await call('POST', '/api/tasks', { title: 'x', agent, project: 'srv:uno+nada', mode: 'infra', engine: 'claude' })).status, 400);
+  assert.equal((await call('POST', '/api/tasks', { title: 'x', agent, project: 'srv:uno+uno', mode: 'infra', engine: 'claude' })).status, 400);
+  const t = (await call('POST', '/api/tasks', { title: 'Varios', agent, project: 'srv:uno+dos prod', mode: 'infra', engine: 'claude' })).body;
+  await call('POST', `/api/tasks/${t.id}/run`, { confirm: true });
+  const token = await waitFor(() => app.runner.infraToken(t.id));
+  const exec = (command, server) => call('POST', '/api/infra/exec', { task_id: t.id, token, command, server });
+
+  const sin = await exec('uptime');
+  assert.equal(sin.status, 400); assert.match(sin.body.error, /uno, dos prod/);
+  assert.equal((await exec('uptime', 'otro')).status, 400);
+  sshCalls.length = 0;
+  assert.equal((await exec('uptime', 'uno')).status, 200);
+  assert.equal((await exec('df -h', 'Dos Prod')).status, 200);
+  assert.equal((await exec('mkdir /tmp/a', 'uno')).status, 200); // leve en desarrollo: corre solo
+  assert.deepEqual(sshCalls.map((c) => c.server), ['uno', 'dos prod', 'uno']);
+
+  const p = exec('mkdir /tmp/a', 'dos prod'); // el mismo comando en producción se pregunta
+  const ap = await waitFor(async () => (await call('GET', '/api/approvals')).body[0]);
+  assert.equal(ap.server, 'dos prod');
+  await call('POST', `/api/approvals/${ap.id}/deny`);
+  assert.equal((await p).body.denied, true);
+  assert.equal((await call('PUT', '/api/servers', { servers: [{ name: 'uno', host: '10.3.0.1', env: 'dev' }] })).status, 409); // en uso: no se puede quitar
+  app.runner.cancel(t.id);
+});
+
+test('probar conexión: corre solo un comando fijo de lectura y dice si conectó', async () => {
+  await call('PUT', '/api/servers', { servers: [{ name: 'ping web', host: '10.4.0.1', env: 'prod' }] });
+  sshCalls.length = 0;
+  const r = await call('POST', '/api/servers/ping%20web/test', { command: 'rm -rf /' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(sshCalls, [{ server: 'ping web', command: 'echo oficina-ok; hostname; uptime' }]);
+  assert.equal(r.body.ok, true);
+  assert.equal((await call('GET', '/api/approvals')).body.length, 0);
+  assert.equal((await call('POST', '/api/servers/otro/test')).status, 404);
+  await call('PUT', '/api/servers', { servers: [] });
+});

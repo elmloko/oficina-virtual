@@ -12,7 +12,7 @@ import { route } from './router.js';
 import { SPACES, agentSpaces, agentsIn } from '../public/spaces.js';
 import { installAgents, missingAgents } from './marketing-agents.js';
 import { viewHeaders, parseRange } from './deliverables.js';
-import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef } from './registry.js';
+import { listAgents, listProjects, resolveProject, isExtraRoot, isServerRef, serverNames, findServers } from './registry.js';
 import { ORCH_MODES, isOrchMode, leaderList, leaderFor, orchTag, listSuperAgents, saveSuperAgent, deleteSuperAgent } from './orchestration.js';
 import { exportBundle, readUpload, planImport, applyImport, scanSources, pickScanned, MAX_IMPORT } from './agents-io.js';
 import { insideBase } from './workspace.js';
@@ -23,7 +23,7 @@ import { freemem } from 'node:os';
 import { spawn as spawnProc, execFile } from 'node:child_process';
 import { loadProviders, publicProviders, knownProviders, testProvider, chat, secretEnvNames, MODEL_RE } from './providers.js';
 import { createLogger } from './logger.js';
-import { classify, needsApproval, runSsh, runSsh2, passVar, encodePass, decodePass } from './infra.js';
+import { classify, needsApproval, runSsh, runSsh2, runPlink, passVar, encodePass, decodePass } from './infra.js';
 import { timingSafeEqual } from 'node:crypto';
 import { setEnvVar, KEY_RE } from './envfile.js';
 import { MODES, splitMode, levelOf, modeAgent, modeLabel } from './modes.js';
@@ -67,7 +67,7 @@ function parseServers(raw) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: `Puerto inválido en «${name}»` };
     const env = SERVER_ENVS.has(s.env) ? s.env : 'prod';
     if (out.some((o) => passVar(o.name) === passVar(name))) return { error: `«${name}» se parece demasiado a otro servidor (mismo nombre sin símbolos)` };
-    out.push({ name, host, user, port, env, notes: String(s.notes ?? '').slice(0, 500), allow_all: s.allow_all === true });
+    out.push({ name, host, user, port, env, notes: String(s.notes ?? '').slice(0, 500), allow_all: s.allow_all === true, client: s.client === 'plink' ? 'plink' : 'ssh' });
   }
   return { value: out };
 }
@@ -123,7 +123,7 @@ export const defaultLmsCtl = {
   }),
 };
 
-export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch, mediaOpts = {}, joinFn = (clips) => joinVideos(clips, { bin: config.ffmpegBin }), backupPaths = { dbFile: config.dbFile, envFile, dirs: { adjuntos: attachmentsDir, entregas: deliverablesDir, reuniones: meetingsDir, agentes: config.agentsDir } }, backupDir = config.backupDir } = {}) {
+export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsDir = config.meetingsDir, askNotes, lmsCtl = defaultLmsCtl, runnerOpts = {}, now, providers = loadProviders(), logger = createLogger(), envFile = config.envFile, probe = createProbe({ config }), attachmentsDir = config.attachmentsDir, deliverablesDir = config.deliverablesDir, dispatcher, docsRoot = config.docsRoot, openFolder = (dir) => spawnProc('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(), ollamaFetch = fetch, serverCtl = defaultServerCtl, freeMem = freemem, runSshFn = runSsh, runSsh2Fn = runSsh2, runPlinkFn = runPlink, approvalWaitMs = 15 * 60_000, agentSources = config.agentSources, officeCtl = createOfficeCtl(), telegramFetch = fetch, mediaOpts = {}, joinFn = (clips) => joinVideos(clips, { bin: config.ffmpegBin }), backupPaths = { dbFile: config.dbFile, envFile, dirs: { adjuntos: attachmentsDir, entregas: deliverablesDir, reuniones: meetingsDir, agentes: config.agentsDir } }, backupDir = config.backupDir } = {}) {
   const startedAt = new Date();
   const APPROVAL_WAIT_MS = approvalWaitMs;
   /** Contraseña guardada de un servidor (vive en .env, codificada); null = se usa tu llave SSH. */
@@ -145,6 +145,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
   const pinHostKey = (name, fp) => { db.setServers(db.servers().map((s) => (s.name === name ? { ...s, hostkey: fp } : s))); db.audit('servers.hostkey', null, `${name}: ${fp}`); };
   const sshRun = (o) => {
     const password = serverPassword(o.server.name);
+    if (o.server.client === 'plink') return runPlinkFn({ server: o.server, command: o.command, stdin: o.stdin ?? null, password, plinkBin: config.plinkBin }); // elegido por ti en ese servidor
     return password
       ? runSsh2Fn({ server: o.server, command: o.command, stdin: o.stdin ?? null, password, pinned: o.server.hostkey ?? null, onPin: (fp) => pinHostKey(o.server.name, fp) })
       : runSshFn({ ...o, sshBin: config.sshBin });
@@ -304,7 +305,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (isExtraRoot(out.project)) return { error: 'Las carpetas extra son de solo lectura: elige otro proyecto o ninguno' };
     }
     if (isServerRef(out.project)) {
-      if (!db.servers().some((s) => `srv:${s.name}` === out.project)) return { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' };
+      if (!findServers(out.project, db.servers())) return { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' };
       if (out.mode === 'edit') return { error: 'Un servidor se trabaja en modo infraestructura: el agente planifica y tú ejecutas' };
     } else if (out.project) {
       if (!resolveProject(out.project)) return { error: 'Proyecto fuera de htdocs o inexistente' };
@@ -903,8 +904,12 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       const a = Buffer.from(String(body.token ?? '')); const b = Buffer.from(token ?? '');
       if (!task || !token || a.length !== b.length || !timingSafeEqual(a, b)) return send(res, 403, { error: 'No autorizado: solo una misión en modo infraestructura en curso puede usar esta herramienta' });
       if (task.status !== 'running' || task.mode !== 'infra' || !isServerRef(task.project)) return send(res, 403, { error: 'La misión no está en curso en modo infraestructura sobre un servidor' });
-      const server = db.servers().find((s) => `srv:${s.name}` === task.project);
-      if (!server) return send(res, 404, { error: 'El servidor de destino ya no está registrado' });
+      const targets = findServers(task.project, db.servers());
+      if (!targets) return send(res, 404, { error: 'El servidor de destino ya no está registrado' });
+      // con varios servidores cada comando dice en cuál corre: nunca se adivina
+      const wanted = String(body.server ?? '').trim().toLowerCase();
+      const server = wanted ? targets.find((s) => s.name.toLowerCase() === wanted) : targets.length === 1 ? targets[0] : null;
+      if (!server) return send(res, 400, { error: `Indica en qué servidor va el comando (--servidor "NOMBRE"). Los de esta misión: ${targets.map((s) => s.name).join(', ')}` });
       const command = String(body.command ?? '').trim();
       // Salida: 'agent' (la ve el modelo), 'user' (solo tú, en el registro) o 'secret' (se guarda en la bóveda sin que nadie la vea)
       const output = body.output === 'user' || body.output === 'secret' ? body.output : 'agent';
@@ -1022,6 +1027,22 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       }
     }
     if (url.pathname === '/api/servers' && method === 'GET') return send(res, 200, publicServers());
+    // «Probar conexión»: entra igual que una misión y corre un comando fijo de solo lectura
+    if ((r = m(/^\/api\/servers\/([^/]+)\/test$/)) && method === 'POST') {
+      const server = db.servers().find((s) => s.name === decodeURIComponent(r[1]));
+      if (!server) return send(res, 404, { error: 'Servidor desconocido' });
+      const started = Date.now();
+      let out;
+      const probe = async (command) => { try { return await sshRun({ server, command }); } catch (e) { return { code: -1, stdout: '', stderr: e.message }; } };
+      out = await probe('echo oficina-ok; hostname; uptime');
+      // FortiOS no entiende comandos de Linux («Unknown action 0»): se repite con su propio comando de estado
+      const forti = /Unknown action/.test(`${out.stdout}\n${out.stderr}`);
+      if (forti) out = await probe('get system status');
+      const ok = forti ? /Version:\s*Forti/.test(out.stdout) : out.code === 0 && /oficina-ok/.test(out.stdout);
+      const detail = ok ? (forti ? out.stdout.match(/^(Version|Hostname):.*/gm).join(' · ') : out.stdout.replace('oficina-ok', '').trim()) : (out.timedOut? 'Se agotó el tiempo de espera' : (out.stderr || out.stdout || `código ${out.code}`).trim());
+      db.audit('servers.test', null, `${server.name}: ${ok ? 'conecta' : 'falla'}`);
+      return send(res, 200, { ok, ms: Date.now() - started, detail: vault.mask(detail).slice(0, 400) });
+    }
     if ((r = m(/^\/api\/servers\/([^/]+)\/password$/)) && method === 'PUT') {
       const name = decodeURIComponent(r[1]);
       if (!db.servers().some((s) => s.name === name)) return send(res, 404, { error: 'Servidor desconocido' });
@@ -1042,7 +1063,8 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       const { error, value } = parseServers(servers);
       if (error) return send(res, 400, { error });
       const used = new Set(db.listTasks().filter((t) => ['queued', 'running'].includes(t.status) && isServerRef(t.project)).map((t) => t.project));
-      const gone = db.servers().find((s) => used.has(`srv:${s.name}`) && !value.some((v) => v.name === s.name));
+      const busy = new Set([...used].flatMap(serverNames));
+      const gone = db.servers().find((s) => busy.has(s.name) && !value.some((v) => v.name === s.name));
       if (gone) return send(res, 409, { error: `«${gone.name}» tiene una misión en curso: espera a que termine` });
       const before = db.servers();
       // la huella fijada se conserva mientras no cambie el host o el puerto
@@ -1107,7 +1129,7 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       if (!isOrchMode(mode)) return send(res, 400, { error: 'Forma de organizar el equipo inválida' });
       if (mode === 'custom' && !activeSupers().length) return send(res, 409, { error: 'Aún no tienes super agentes en este modo de la oficina: crea uno en Sistema → Super agentes o elige otra forma de organizar el equipo' });
       const project = body.project || null;
-      if (isServerRef(project) && !db.servers().some((s) => `srv:${s.name}` === project)) return send(res, 400, { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' });
+      if (isServerRef(project) && !findServers(project, db.servers())) return send(res, 400, { error: 'Servidor desconocido (agrégalo en Sistema → Ajustes)' });
       if (project && !isServerRef(project) && !resolveProject(project)) return send(res, 400, { error: 'Proyecto fuera de htdocs o inexistente' });
       // Opciones avanzadas: el motor y el modelo son para los pasos (el plan lo hace Claude); los revisores ven el trabajo de todos al final.
       const engine = body.engine || 'auto'; const model = body.model || null;

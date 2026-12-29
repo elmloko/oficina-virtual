@@ -280,6 +280,7 @@
           <input name="password" type="password" maxlength="200" placeholder="Contraseña (opcional)" autocomplete="new-password">
           <input name="port" type="number" min="1" max="65535" placeholder="22" autocomplete="off">
           <select name="env"><option value="prod">Producción</option><option value="staging">Pruebas</option><option value="dev">Desarrollo</option></select>
+          <select name="client" title="Programa con el que la oficina se conecta"><option value="ssh">Conectar con SSH</option><option value="plink">Conectar con plink (PuTTY)</option></select>
           <input name="notes" maxlength="500" placeholder="Notas (rol, stack, cuidados…)" autocomplete="off">
           <button type="submit" class="primary">Agregar</button>
         </form></article>
@@ -505,7 +506,7 @@
       <div class="d-right">
         <h3>Registro</h3>
         <div id="d-log"></div>
-        <h3>Resultado</h3>
+        <h3>Resultado<span id="d-result-when"></span></h3>
         <div id="d-result"></div>
       </div>
     </div>

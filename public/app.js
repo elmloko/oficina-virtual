@@ -18,6 +18,7 @@ import { agentMetrics, summarize, parseTs } from './metrics.js';
 import { filterAgents, groupBySpace, spaceTabs, SPACE_TITLES } from './agents-view.js';
 import { taskToMarkdown, tasksToMarkdown, printableHtml, MODE_ES } from './exporter.js';
 import { parseBlocks, inlineTokens } from './markdown.js';
+import { toolSummary } from './log-line.js';
 
 const COLUMNS = [
   ['backlog', 'Hangar (pendientes)'],
@@ -155,6 +156,29 @@ const ENV_ES = { prod: 'producción', staging: 'pruebas', dev: 'desarrollo' };
 const serverOptions = () => (state.servers?.length
   ? [el('optgroup', { label: '🖥 Servidores (infraestructura)' }, ...state.servers.map((s) => el('option', { value: `srv:${s.name}`, textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` })))]
   : []);
+/**
+ * Casillas bajo «¿Dónde?» para usar varios servidores en el mismo chat. El elegido es el principal; los marcados se
+ * añaden al valor de su opción (`srv:uno+otro`), así el formulario se envía igual que siempre. Devuelve quien redibuja.
+ */
+function serverExtras(select) {
+  const box = el('div', { className: 'chks srv-extra' });
+  select.closest('label').after(box);
+  return () => {
+    const opt = select.selectedOptions[0];
+    const servers = state.servers ?? [];
+    for (const o of select.options) if (o !== opt && o.dataset.one) o.value = o.dataset.one; // las demás vuelven a ser de uno
+    box.hidden = !opt?.value.startsWith('srv:') || servers.length < 2;
+    if (box.hidden) { box.replaceChildren(); return; }
+    opt.dataset.one ??= opt.value.split('+')[0];
+    const [main, ...extra] = opt.value.slice(4).split('+');
+    const checks = servers.filter((s) => s.name !== main).map((s) => {
+      const c = el('input', { type: 'checkbox', value: s.name, checked: extra.includes(s.name) });
+      c.onchange = () => { opt.value = `srv:${[main, ...[...box.querySelectorAll('input:checked')].map((x) => x.value)].join('+')}`; };
+      return el('label', { className: 'chk' }, c, el('span', { textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` }));
+    });
+    box.replaceChildren(el('span', { className: 'muted', textContent: 'Usar también en este chat:' }), ...checks);
+  };
+}
 /** Si el destino es un servidor, el modo pasa a «infraestructura» (no se puede editar un servidor). */
 /** Permiso real del modo elegido: los modos de trabajo (arreglar, laravel, srv_pull…) traen el suyo en data-level. */
 const modeLevel = (sel) => sel.selectedOptions[0]?.dataset.level ?? sel.value;
@@ -176,6 +200,7 @@ function infraHint(node, form) {
       : '⚠ Aún no tienes servidores registrados. Agrégalo en Sistema → Ajustes → Servidores (nombre, host, usuario, entorno) y vuelve aquí a elegirlo en «¿Dónde?».')
     : '🖥 Con un servidor de destino, el agente opera el servidor por SSH. Lo de solo lectura corre solo; lo fuerte (borrar, reiniciar, instalar, permisos, firewall, escribir archivos…) te lo pregunta antes, y en producción también los cambios leves. Vale con cualquier motor.';
 }
+const serverTests = new Map(); // nombre -> último resultado de «Probar conexión»
 function renderServers() {
   const list = state.servers ?? [];
   const setPassword = (s, password) => guard(async () => {
@@ -192,18 +217,47 @@ function renderServers() {
     return el('div', { className: 'srv-item' }, el('div', { className: 'srv-row' },
       el('span', { className: `pill ${s.env === 'prod' ? 'bad' : 'ok'}`, textContent: ENV_ES[s.env] ?? s.env }),
       el('strong', { textContent: s.name }),
-      el('span', { className: 'muted', title: s.hostkey ? `Huella fijada: ${s.hostkey}` : 'La huella se fija en la primera conexión', textContent: `${s.user ? `${s.user}@` : ''}${s.host}:${s.port} · ${s.has_password ? '🔑 contraseña guardada' : 'llave SSH'}${s.hostkey ? ' · huella ✓' : ''}${s.allow_all ? ' · 🔓 sin preguntar' : ''}${s.notes ? ` · ${s.notes}` : ''}` }),
+      el('span', { className: 'muted', title: s.hostkey ? `Huella fijada: ${s.hostkey}` : 'La huella se fija en la primera conexión', textContent: `${s.user ? `${s.user}@` : ''}${s.host}:${s.port} · ${s.client === 'plink' ? 'plink' : 'SSH'} · ${s.has_password ? '🔑 contraseña guardada' : 'llave SSH'}${s.hostkey ? ' · huella ✓' : ''}${s.allow_all ? ' · 🔓 sin preguntar' : ''}${s.notes ? ` · ${s.notes}` : ''}` }),
       el('span', { className: 'srv-btns' },
+        el('button', { type: 'button', textContent: serverTests.get(s.name)?.busy ? 'Probando…' : '🔌 Probar conexión', disabled: !!serverTests.get(s.name)?.busy, title: 'Entra al servidor y corre un comando de solo lectura (hostname y uptime)', onclick: guard(async () => {
+          serverTests.set(s.name, { busy: true }); renderServers();
+          try { serverTests.set(s.name, await post(`/api/servers/${encodeURIComponent(s.name)}/test`)); state.servers = await api('/api/servers'); } // la primera conexión fija la huella
+          catch (e) { serverTests.set(s.name, { ok: false, ms: 0, detail: e.status === 404 ? 'Reinicia la oficina para activar la prueba' : e.message }); }
+          renderServers();
+        }) }),
         el('button', { type: 'button', className: s.allow_all ? 'danger' : '', textContent: s.allow_all ? '🔒 Volver a preguntar' : '🔓 Permitir todo', title: 'En este servidor el agente ejecuta sin preguntar (en todas las misiones)', onclick: guard(async () => {
           if (!s.allow_all && !(await confirmDialog('Permitir todo en «' + s.name + '»', 'En TODAS las misiones sobre este servidor el agente ejecutará cualquier comando sin preguntarte, incluso borrar o reiniciar' + (s.env === 'prod' ? ' — y es PRODUCCIÓN' : '') + '. Todo queda en el historial. Puedes volver a activar las preguntas aquí cuando quieras. ¿Seguro?'))) return;
           await saveServers(list.map((x) => (x.name === s.name ? { ...x, allow_all: !s.allow_all } : x)));
         }) }),
+        el('button', { type: 'button', textContent: s.client === 'plink' ? '⇄ Usar SSH' : '⇄ Usar plink', title: 'Cambia el programa con el que la oficina se conecta a este servidor', onclick: guard(() => saveServers(list.map((x) => (x.name === s.name ? { ...x, client: s.client === 'plink' ? 'ssh' : 'plink' } : x)))) }),
+        el('button', { type: 'button', textContent: '✏ Editar', ariaLabel: `Editar ${s.name}`, onclick: () => editServer(s) }),
         el('button', { type: 'button', textContent: s.has_password ? 'Cambiar contraseña' : 'Poner contraseña', onclick: () => { form.hidden = !form.hidden; if (!form.hidden) pw.focus(); } }),
         el('button', { className: 'danger', textContent: 'Quitar', onclick: guard(async () => {
           if (!(await confirmDialog('Quitar servidor', `«${s.name}» deja de aparecer como destino y se borra su contraseña guardada. No se toca el servidor real.`))) return;
           await saveServers(list.filter((x) => x.name !== s.name));
-        }) }))), form);
+        }) }))), ...testResult(s.name), form);
   }) : [el('p', { className: 'hint', textContent: 'Aún no hay servidores. Agrégalos para usarlos como destino en el modo infraestructura.' })]));
+}
+/** La línea con el resultado de la prueba bajo un servidor. */
+function testResult(name) {
+  const t = serverTests.get(name);
+  if (!t || t.busy) return [];
+  return [el('div', { className: `srv-test ${t.ok ? 'ok' : 'fail'}`, role: 'status', textContent: t.ok ? `✔ Conecta (${(t.ms / 1000).toFixed(1)} s) · ${t.detail}` : `✖ No conecta: ${t.detail}` })];
+}
+/** Carga un servidor en el formulario de abajo para corregirlo. El nombre no cambia: su contraseña y sus misiones van por él. */
+function editServer(s) {
+  const f = $('#server-form');
+  f.reset();
+  const field = f.elements;
+  for (const k of ['name', 'host', 'user', 'port', 'env', 'client', 'notes']) field[k].value = s[k] ?? '';
+  f.dataset.edit = s.name;
+  field.name.readOnly = true;
+  field.name.title = 'El nombre no se cambia al editar';
+  field.password.placeholder = s.has_password ? 'Contraseña (vacío = la misma)' : 'Contraseña (opcional)';
+  f.querySelector('[type=submit]').textContent = 'Guardar cambios';
+  f.querySelector('.srv-cancel').hidden = false;
+  f.scrollIntoView({ block: 'nearest' });
+  field.host.focus();
 }
 async function saveServers(list) {
   const clean = list.map(({ has_password, hostkey, ...rest }) => rest); // la huella y la contraseña las gestiona el servidor
@@ -215,9 +269,22 @@ function setupServers() {
   f.onsubmit = guard(async (e) => {
     e.preventDefault();
     const { password, ...s } = Object.fromEntries(new FormData(f));
-    await saveServers([...(state.servers ?? []).filter((x) => x.name.toLowerCase() !== s.name.trim().toLowerCase()), s]);
+    const list = state.servers ?? [];
+    const at = list.findIndex((x) => x.name.toLowerCase() === s.name.trim().toLowerCase());
+    // si ya existe se actualiza en su sitio y conserva lo que el formulario no muestra («Permitir todo»)
+    await saveServers(at < 0 ? [...list, s] : list.map((x, i) => (i === at ? { ...x, ...s } : x)));
     if (password) { await api(`/api/servers/${encodeURIComponent(s.name.trim())}/password`, { method: 'PUT', body: JSON.stringify({ password }) }); state.servers = await api('/api/servers'); renderServers(); toast('Contraseña guardada', false); }
     f.reset();
+  });
+  const cancel = el('button', { type: 'button', className: 'srv-cancel', textContent: 'Cancelar', hidden: true, onclick: () => f.reset() });
+  f.append(cancel);
+  f.addEventListener('reset', () => { // deja el formulario como para agregar uno nuevo
+    delete f.dataset.edit;
+    f.elements.name.readOnly = false;
+    f.elements.name.title = '';
+    f.elements.password.placeholder = 'Contraseña (opcional)';
+    f.querySelector('[type=submit]').textContent = 'Agregar';
+    cancel.hidden = true;
   });
   renderServers();
 }
@@ -494,6 +561,7 @@ async function openDrawer(id, from = null) {
   $('#d-log').replaceChildren();
   for (const ev of await api(`/api/tasks/${id}/events`)) logLine(ev);
   drawer(state.tasks.get(id));
+  $('#d-log').scrollTop = $('#d-log').scrollHeight; // ya visible: se abre en lo último que pasó
   loadAtts(id);
 }
 
@@ -545,6 +613,7 @@ function drawer(t) {
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
   $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
   renderResult($('#d-result'), t.result);
+  $('#d-result-when').textContent = t.result && t.finished_at ? ` · ${fmtStamp(t.finished_at)}` : '';
   renderIfChanged($('#d-files'), [t.id, t.status, t.finished_at, filesRev], () => [filesUi.block(t)]);
   $('#d-instr').replaceChildren(...instructionBlocks(t));
   const act = $('#d-actions');
@@ -672,6 +741,12 @@ function optionsPanel(t) {
   const agent = el('select', { name: 'agent' }, ...(state.agents.some((a) => a.name === t.agent) ? state.agents : state.allAgents).map((a) => el('option', { value: a.name, textContent: a.name, title: a.description ?? '' })));
   agent.value = t.agent;
   const project = clone(nf.project, 'project', t.project ?? '');
+  for (const o of project.options) if (o.dataset.one) o.value = o.dataset.one;
+  project.value = t.project ?? '';
+  if (t.project?.startsWith('srv:') && project.value !== t.project) { // varios servidores: su opción es la del primero
+    const one = [...project.options].find((o) => o.value === t.project.split('+')[0]);
+    if (one) { one.dataset.one = one.value; one.value = t.project; one.selected = true; }
+  }
   const mode = clone(nf.mode, 'mode', t.recipe || t.mode);
   const engine = clone(nf.engine, 'engine', t.engine ?? 'auto');
   if (engine.value !== (t.engine ?? 'auto')) { // su motor está apagado ahora: se muestra igual para no cambiarlo sin querer
@@ -696,7 +771,8 @@ function optionsPanel(t) {
     if (srv && (mode.selectedOptions[0]?.dataset.level ?? mode.value) !== 'infra') mode.value = 'infra';
     for (const c of reviewers.querySelectorAll('input')) { c.disabled = c.value === agent.value; if (c.disabled) c.checked = false; }
   };
-  project.onchange = syncLimits; agent.onchange = syncLimits;
+  let drawExtras = () => {};
+  project.onchange = () => { drawExtras(); syncLimits(); }; agent.onchange = syncLimits;
   engine.onchange = modelField;
   syncLimits();
   const save = el('button', { type: 'submit', className: 'primary', textContent: 'Guardar opciones', disabled: busy });
@@ -708,6 +784,8 @@ function optionsPanel(t) {
     ...(reviewers.children.length ? [el('div', { className: 'muted', textContent: 'Revisión automática al terminar:' }), reviewers] : []),
     el('p', { className: 'muted', textContent: busy ? 'La misión está en curso: espera a que termine (o cancélala) para cambiar sus opciones.' : 'Las instrucciones iniciales no cambian; las opciones valen desde la próxima ejecución o respuesta en el chat.' }),
     err, save);
+  drawExtras = serverExtras(project);
+  drawExtras();
   f.onsubmit = guard(async (e) => {
     e.preventDefault();
     err.textContent = '';
@@ -779,7 +857,7 @@ function changesBlock(t) {
 // ---------- panel de agente (clic en un avatar) ----------
 const STATUS_ES = { backlog: 'pendiente', queued: 'en cola', running: 'en misión', review: 'por revisar', done: 'completada', failed: 'fallida' };
 const HISTORY_MAX = 15;
-const agentUi = { expanded: new Set(), drafts: new Map(), files: new Map(), sig: {} };
+const agentUi = { expanded: new Set(), drafts: new Map(), files: new Map(), servers: new Map(), sig: {} };
 
 // ---------- adjuntos ----------
 const ATT_MAX_BYTES = 8 * 1024 * 1024;
@@ -882,6 +960,17 @@ function reuseMessage(from, text) {
   ta.focus();
 }
 
+/** «29/12/2026, 09:15» en tu hora. Sin `ts` es una línea que acaba de llegar en vivo: ahora. */
+const fmtStamp = (ts) => (ts ? parseTs(ts) : new Date()).toLocaleString('es', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** Pone fecha y hora a una línea: junto al nombre de quien habla, o delante. */
+function stampLine(line, ts) {
+  const time = el('time', { textContent: fmtStamp(ts) });
+  const who = line.querySelector('.who');
+  if (who) who.append(' · ', time);
+  else (line.querySelector('summary') ?? line).prepend(time);
+}
+
 /** Una línea del registro. Lo que escribiste tú y lo que dice el agente van rotulados para distinguirlos; `t` = la misión. */
 function appendLine(box, ev, t = null) {
   // solo baja al final si ya estabas al final: si subiste a leer, no te mueve
@@ -900,10 +989,16 @@ function appendLine(box, ev, t = null) {
     copy.onclick = () => navigator.clipboard?.writeText(ev.text).then(() => toast('Copiado', false), () => toast('No se pudo copiar'));
     box.append(el('div', { className: 'private' }, el('b', { className: 'who', textContent: '🔒 SOLO PARA TI' }), el('span', { className: 'muted', textContent: ' el agente no ve esto ' }), btn, ' · ', copy, pre));
   } else if (ev.kind === 'text') {
-    box.append(el('div', { className: 'text' }, el('b', { className: 'who', textContent: speaker(t) }), span(ev.text)));
+    box.append(el('div', { className: 'text' }, el('b', { className: 'who', textContent: speaker(t) }), renderResult(el('div'), ev.text)));
+  } else if (ev.kind === 'tool') {
+    const { title, detail } = toolSummary(ev.text);
+    box.append(detail
+      ? el('details', { className: 'tool' }, el('summary', { textContent: `⚙ ${title}` }), el('pre', { textContent: detail }))
+      : el('div', { className: 'tool', textContent: `⚙ ${title}` }));
   } else {
-    box.append(el('div', { className: ev.kind, textContent: ev.kind === 'tool' ? `⚙ ${ev.text}` : ev.kind === 'consult' ? `🤝 ${ev.text}` : ev.text }));
+    box.append(el('div', { className: ev.kind, textContent: ev.kind === 'consult' ? `🤝 ${ev.text}` : ev.text }));
   }
+  stampLine(box.lastElementChild, ev.ts);
   if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -922,7 +1017,7 @@ async function fillHistoryBody(body, t) {
   try { events = await api(`/api/tasks/${t.id}/events`); } catch (e) { body.replaceChildren(el('div', { className: 'h-err', textContent: e.message })); return; }
   const parts = [];
   if (t.error) parts.push(el('div', { className: 'h-err', textContent: `Error: ${t.error}` }));
-  parts.push(el('h3', { textContent: 'Resultado' }), renderResult(el('div', { className: 'h-result' }), t.result, 'Sin resultado.'), filesUi.block(t));
+  parts.push(el('h3', { textContent: t.result && t.finished_at ? `Resultado · ${fmtStamp(t.finished_at)}` : 'Resultado' }), renderResult(el('div', { className: 'h-result' }), t.result, 'Sin resultado.'), filesUi.block(t));
   if (events.length) {
     const log = el('div', { className: 'h-log' });
     for (const ev of events.slice(-40)) appendLine(log, ev, t);
@@ -991,6 +1086,38 @@ function attachHistoryKeys(ta) {
   });
 }
 
+/**
+ * En un chat sobre servidores: desplegable para sumar o quitar servidores a mitad de la conversación. La elección se guarda
+ * al enviar el mensaje. null si el chat no es de servidores o no hay otro que sumar.
+ */
+function chatServers(t) {
+  const servers = state.servers ?? [];
+  if (!t.project?.startsWith('srv:') || servers.length < 2) return null;
+  const current = t.project.slice(4).split('+');
+  const chosen = () => agentUi.servers.get(t.id) ?? current;
+  const title = el('summary');
+  const label = () => { title.textContent = `🖥 Servidores de este chat: ${chosen().join(', ')}`; };
+  const checks = servers.map((s) => {
+    const c = el('input', { type: 'checkbox', checked: chosen().includes(s.name) });
+    c.onchange = () => {
+      const next = c.checked ? [...chosen(), s.name] : chosen().filter((n) => n !== s.name);
+      if (!next.length) { c.checked = true; toast('El chat necesita al menos un servidor'); return; }
+      agentUi.servers.set(t.id, next);
+      label();
+    };
+    return el('label', { className: 'chk' }, c, el('span', { textContent: `${s.name} · ${ENV_ES[s.env] ?? s.env}` }));
+  });
+  label();
+  const node = el('details', { className: 'chat-srv' }, title, el('div', { className: 'chks' }, ...checks));
+  /** Guarda la elección en la misión antes de que el agente siga. */
+  const save = async () => {
+    const next = chosen();
+    if (next.join('+') !== current.join('+')) await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ project: `srv:${next.join('+')}` }) });
+    agentUi.servers.delete(t.id);
+  };
+  return { node, save };
+}
+
 /** Campo para responder al agente: la misión continúa con la conversación como contexto. El borrador sobrevive a los refrescos. */
 function replyForm(t) {
   const form = el('form', { className: 'reply' });
@@ -1010,6 +1137,7 @@ function replyForm(t) {
   const picker = filePicker(agentUi.files.get(t.id), { pasteTarget: ta });
   const send = el('button', { type: 'submit', className: 'primary', textContent: 'Enviar y continuar' });
   const err = el('div', { className: 'h-err' });
+  const srv = chatServers(t);
   form.onsubmit = async (e) => {
     e.preventDefault();
     const text = ta.value.trim();
@@ -1022,6 +1150,7 @@ function replyForm(t) {
         if (errs.length) { err.textContent = `No se envió: ${errs.join(' · ')}`; return; }
         picker.clear(); attsCache.delete(t.id);
       }
+      await srv?.save();
       const r = await withConfirm(`/api/tasks/${t.id}/reply`, 'Esta misión puede editar archivos de tu proyecto o actuar sobre un servidor (lo fuerte te lo preguntará antes). ¿Permitirlo?', { text });
       if (r) {
         const vaulted = r.vaulted ?? [];
@@ -1038,7 +1167,7 @@ function replyForm(t) {
     } catch (x) { err.textContent = x.message; } finally { send.disabled = false; }
   };
   if (recovered) form.prepend(el('div', { className: 'reply-note', textContent: 'Cancelaste este mensaje: edítalo y reenvíalo.' }));
-  form.append(ta, picker.node, el('div', { className: 'reply-row' }, send), err);
+  form.append(...(srv ? [srv.node] : []), ta, picker.node, el('div', { className: 'reply-row' }, send), err);
   return form;
 }
 
@@ -1153,6 +1282,7 @@ function fillSelects() {
   if (f.agent.value !== 'auto' && !state.agents.some((a) => a.name === f.agent.value)) { f.agent.value = 'auto'; updateWho(true); } // el agente fijado ya no existe
   const projectOptions = () => [el('option', { value: '', textContent: '(sin proyecto)' }), ...state.projects.map((p) => el('option', { value: p.name, textContent: p.docs ? '📄 Documentos — carpeta nueva por tema' : p.name }))];
   f.project.replaceChildren(...projectOptions(), ...serverOptions());
+  state.drawServers?.();
   const offE = state.enginesOff ?? [];
   const engines = [['auto', 'Auto (el router decide)'], ...(offE.includes('claude') ? [] : [['claude', 'Claude Code (suscripción)']]), ...(offE.includes('ollama') ? [] : [['ollama', 'Ollama (local)']]), ...(offE.includes('codex') ? [] : [['codex', 'Codex (ChatGPT)']]), ...state.providers.map((p) => [p.name, `${provName(p)} · ${p.local ? 'en este equipo' : 'en internet'} (${p.model})`])];
   const down = serversDown();
@@ -1305,6 +1435,7 @@ function setupForms() {
   // Un agente o un equipo: mismo formulario, cada opción muestra solo lo suyo (el resto se conserva por si vuelves).
   const syncCrew = () => {
     taskForm.dataset.crew = taskForm.crew.value;
+    state.drawServers?.();
     suggestEngine(); syncHint(); syncAdvSummary();
   };
   for (const r of taskForm.crew) r.onchange = syncCrew;
@@ -1315,7 +1446,9 @@ function setupForms() {
     else if (!want && taskForm.dataset.engineAuto) { if (taskForm.engine.value === taskForm.dataset.engineAuto) taskForm.engine.value = 'auto'; delete taskForm.dataset.engineAuto; }
   };
   taskForm.mode.onchange = () => { suggestEngine(); syncHint(); syncAdvSummary(); updateWho(); };
-  taskForm.project.onchange = syncHint;
+  const drawServers = serverExtras(taskForm.project);
+  state.drawServers = drawServers;
+  taskForm.project.onchange = () => { drawServers(); syncHint(); };
   taskForm.model_pick.onchange = syncHint;
   taskForm.engine.onchange = () => { delete taskForm.dataset.engineAuto; syncHint(); syncAdvSummary(); };
   taskForm.addEventListener('change', (e) => { if (e.target.name === 'review') syncAdvSummary(); });

@@ -761,6 +761,7 @@ test('Modo infraestructura: servidores sin secretos, destino «srv:», el agente
   const args = apiCalls[before].args;
   assert.ok(!args.includes('acceptEdits')); // nunca edita archivos
   assert.ok(args.some((a) => /^Bash\(node .*infra-exec\.mjs:\*\)$/.test(a))); // su único Bash es la herramienta de la oficina
+  assert.ok(args.some((a) => /^PowerShell\(node .*infra-exec\.mjs:\*\)$/.test(a))); // y lo mismo con PowerShell (Windows)
   assert.equal(route({ agent: 'backend', project: 'srv:x' }).mode, 'infra');
   assert.equal((await call('PUT', '/api/servers', { servers: [] })).status, 200);
 });

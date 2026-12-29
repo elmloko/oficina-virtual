@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Herramienta que usa el agente en modo infraestructura: envía UN comando a la oficina, que decide si lo ejecuta
 // directamente (solo lectura) o te lo pregunta (algo fuerte) y lo corre por SSH con tus llaves.
-// Uso: node infra-exec.mjs [--solo-usuario | --guardar-secreto NOMBRE] "<comando>"
+// Uso: node infra-exec.mjs [--servidor NOMBRE] [--solo-usuario | --guardar-secreto NOMBRE] "<comando>"
 //   {{secreto:NOMBRE}} en el comando: la oficina pone el valor guardado al ejecutar (tú nunca lo ves).
 //   --solo-usuario: la salida se muestra solo al usuario (para ver contraseñas o datos sensibles); tú no la recibes.
 //   --guardar-secreto NOMBRE: la salida se guarda como secreto {{secreto:NOMBRE}} para usarla después, sin verla.
 // (variables que fija la oficina: OFICINA_URL, OFICINA_TASK, OFICINA_TOKEN)
 const args = process.argv.slice(2);
-let output = 'agent'; let secretName = null;
+let output = 'agent'; let secretName = null; let server = null;
+if (args[0] === '--servidor') { args.shift(); server = args.shift(); } // obligatorio si la misión tiene varios
 if (args[0] === '--solo-usuario') { output = 'user'; args.shift(); } else if (args[0] === '--guardar-secreto') { output = 'secret'; args.shift(); secretName = args.shift(); }
 const command = args.join(' ').trim();
 const { OFICINA_URL: url, OFICINA_TASK: task, OFICINA_TOKEN: token } = process.env;
@@ -17,7 +18,7 @@ if (!url || !task || !token) { console.error('Esta herramienta solo funciona den
 try {
   const res = await fetch(`${url}/api/infra/exec`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task_id: Number(task), token, command, output, secret_name: secretName }),
+    body: JSON.stringify({ task_id: Number(task), token, command, output, secret_name: secretName, server }),
     signal: AbortSignal.timeout(20 * 60_000), // incluye el tiempo que tarde el usuario en aprobar
   });
   const r = await res.json().catch(() => ({}));
