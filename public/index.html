@@ -439,7 +439,7 @@
               <option value="days">Los días que elija</option>
               <option value="interval">Cada cierto tiempo</option>
             </select></label>
-            <label data-when="time">Hora <input name="time" type="time"></label>
+            <div class="times" data-when="time"><span>A qué horas</span><div id="times"></div><button type="button" class="mini-link" id="add-time">➕ Agregar otro horario</button></div>
             <label data-when="interval">Cada <span class="every"><input name="every" type="number" min="1" step="1" aria-label="Cantidad"><select name="unit" aria-label="Unidad"><option value="h">horas</option><option value="min">minutos</option></select></span></label>
           </div>
           <div id="days" data-when="days" role="group" aria-label="Días"></div>

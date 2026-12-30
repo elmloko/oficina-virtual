@@ -839,3 +839,18 @@ test('carpetas tuyas: se añaden por su ruta, se puede editar en ellas y no vale
   assert.ok(listProjects().find((p) => p.name === '~mia').mine);
   setUserFolders(() => []);
 });
+
+test('rutinas: varios horarios al día, cada uno se dispara una vez', async () => {
+  const { isDue, nextRun, validateSpec } = await import('./scheduler.js');
+  const spec = { type: 'daily', times: ['08:00', '13:00', '18:00'] };
+  assert.equal(validateSpec(spec), null);
+  for (const bad of [[], ['25:00'], Array(13).fill('08:00')]) assert.ok(validateSpec({ type: 'daily', times: bad }));
+  const day = (h, m = 0) => new Date(2026, 5, 10, h, m);
+  const s = (last) => ({ enabled: true, spec, last_run: last.toISOString() });
+  assert.equal(isDue(s(day(7)), day(7, 59)), false);
+  assert.equal(isDue(s(day(7)), day(8)), true);
+  assert.equal(isDue(s(day(8)), day(12, 59)), false);
+  assert.equal(isDue(s(day(8)), day(13, 1)), true);
+  assert.equal(nextRun(s(day(8)), day(9)).getHours(), 13);
+  assert.equal(nextRun(s(day(18)), day(19)).getDate(), 11);
+});

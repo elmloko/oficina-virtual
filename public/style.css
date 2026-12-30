@@ -1069,3 +1069,11 @@ html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-na
 .card .kind { display: inline-block; margin-bottom: 4px; padding: 0 6px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); }
 .card .kind.routine { color: #10131f; background: var(--violet); border-color: var(--violet); font-weight: 700; }
 .card.routine { border-left: 6px solid var(--violet); }
+/* Varios horarios en una rutina */
+.times { display: grid; gap: 5px; align-content: start; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+.times[hidden], .time-row button[hidden], #add-time[hidden] { display: none; }
+#times { display: grid; gap: 6px; }
+.time-row { display: flex; gap: 6px; }
+.time-row input { flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
+#add-time { justify-self: start; text-transform: none; letter-spacing: 0; font-size: 12px; }
+#when .grid2 { align-items: start; }

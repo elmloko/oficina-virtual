@@ -1593,9 +1593,27 @@ function setupForms() {
     rf.querySelector('.form-error').textContent = '';
     $('#when-text').textContent = error ?? `⏱ Se ejecutará ${describeSpec(spec)}, solo en lectura y con la oficina abierta.`;
   };
+  // Una fila por horario: se agregan, cambian o quitan a gusto
+  const timeValues = () => [...$('#times').querySelectorAll('input')].map((x) => x.value);
+  const drawTimes = (times) => {
+    $('#times').replaceChildren(...times.map((value, i) => {
+      const input = el('input', { type: 'time', value, ariaLabel: `Horario ${i + 1}` });
+      const del = el('button', { type: 'button', textContent: '✕', title: 'Quitar este horario', ariaLabel: `Quitar el horario ${i + 1}`, hidden: times.length < 2 });
+      del.onclick = () => { drawTimes(timeValues().filter((_, j) => j !== i)); syncWhen(); };
+      return el('div', { className: 'time-row' }, input, del);
+    }));
+    $('#add-time').hidden = times.length >= 12;
+  };
+  $('#add-time').onclick = () => {
+    const times = timeValues();
+    const [h, m] = (times.at(-1) || '08:00').split(':').map(Number); // propone cuatro horas después del último
+    drawTimes([...times, `${String((h + 4) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`]);
+    syncWhen();
+  };
   const fillWhen = (spec) => {
     const w = fieldsOf(spec);
-    for (const k of ['freq', 'time', 'every', 'unit']) rf[k].value = w[k];
+    for (const k of ['freq', 'every', 'unit']) rf[k].value = w[k];
+    drawTimes(w.times);
     for (const c of rf.querySelectorAll('input[name=day]')) c.checked = w.days.includes(Number(c.value));
     syncWhen();
   };
@@ -1733,7 +1751,7 @@ function renderTrash() {
 
 // ---------- rutinas ----------
 /** Lo elegido en «¿Cuándo?»: { spec } o { error }. */
-const whenSpec = (f) => specOf({ freq: f.freq.value, time: f.time.value, every: f.every.value, unit: f.unit.value, days: [...f.querySelectorAll('input[name=day]:checked')].map((x) => Number(x.value)) });
+const whenSpec = (f) => specOf({ freq: f.freq.value, times: [...f.querySelectorAll('#times input')].map((x) => x.value), every: f.every.value, unit: f.unit.value, days: [...f.querySelectorAll('input[name=day]:checked')].map((x) => Number(x.value)) });
 
 function renderRoutines() {
   const box = $('#routines');
