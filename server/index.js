@@ -1409,6 +1409,18 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
         const patch = {};
         if ('enabled' in body) patch.enabled = !!body.enabled;
         if ('name' in body) patch.name = String(body.name);
+        if (['name', 'description', 'project', 'agent'].some((k) => k in body)) { // editar la rutina: se valida como si fuera nueva
+          const description = 'description' in body ? guardSecrets(String(body.description)).text.trim() : s.description;
+          if ('description' in body && !description) return send(res, 400, { error: 'Cuéntame qué quieres que haga' });
+          const changed = description !== s.description;
+          const title = changed ? titleFrom(description) : s.title;
+          let name = 'name' in body ? String(body.name).trim() : s.name;
+          if (changed && name === s.title) name = title; // el nombre se había puesto solo: sigue al texto nuevo
+          const { error, value } = scheduleFrom({ name, title, description, spec: body.spec ?? s.spec, project: 'project' in body ? body.project : s.project, agent: body.agent ?? s.agent, engine: s.engine });
+          if (error) return send(res, 400, { error });
+          Object.assign(patch, { name: value.name, title: value.title, description: value.description, project: value.project, agent: value.agent });
+          if (!('spec' in body)) db.audit('schedule.update', null, value.name);
+        }
         if ('spec' in body) { const err = validateSpec(body.spec); if (err) return send(res, 400, { error: err }); patch.spec = body.spec; patch.last_run = (now?.() ?? new Date()).toISOString(); db.audit('schedule.update', null, s.name); } // desde ahora: que no se dispare al guardar por una hora que ya pasó
         return send(res, 200, db.updateSchedule(id, patch));
       }

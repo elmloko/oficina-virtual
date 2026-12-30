@@ -1504,8 +1504,9 @@ function setupForms() {
     if (error) throw new Error(error);
     const editing = Number(f.dataset.edit) || null;
     const body = f.template.value ? { template: f.template.value } : { description: f.description.value };
-    const s = editing ? await api(`/api/schedules/${editing}`, { method: 'PATCH', body: JSON.stringify({ spec }) }) : await post('/api/schedules', { ...body, project: f.project.value, spec });
-    toast(`${editing ? 'Horario guardado' : `Rutina creada para ${s.agent}`}: ${describeSpec(s.spec)}`, false);
+    const changes = editing ? { name: f.elements.rname.value, agent: f.elements.agent.value, description: f.description.value, project: f.project.value, spec } : null;
+    const s = editing ? await api(`/api/schedules/${editing}`, { method: 'PATCH', body: JSON.stringify(changes) }) : await post('/api/schedules', { ...body, project: f.project.value, spec });
+    toast(`${editing ? 'Rutina guardada' : `Rutina creada para ${s.agent}`}: ${describeSpec(s.spec)}`, false);
     await refreshState();
   });
   const taskForm = $('#new-form');
@@ -1579,17 +1580,38 @@ function setupForms() {
   const syncTpl = () => { // la plantilla pone su texto y propone su horario, que puedes cambiar
     const s = state.schedules.find((x) => x.id === Number(rf.dataset.edit));
     const t = s ? null : state.templates.find((x) => x.id === rf.template.value);
-    for (const sel of ['#tpl-row', '#routine-project']) $(sel).hidden = !!s;
-    $('#own-row').hidden = !!(s || t);
-    rf.description.required = !s && !t;
-    $('#routine-title').textContent = s ? 'Cambiar horario' : 'Nueva rutina';
-    $('#routine-go').textContent = s ? 'Guardar horario' : 'Crear rutina';
-    $('#tpl-desc').textContent = s ? s.name : t ? `${t.agent} — ${t.description}` : '';
+    $('#tpl-row').hidden = !!s;
+    $('#edit-row').hidden = !s;
+    rf.elements.rname.required = !!s;
+    $('#own-row').hidden = !!t; $('#own-row small').hidden = !!s;
+    rf.description.required = !t;
+    $('#routine-title').textContent = s ? 'Editar rutina' : 'Nueva rutina';
+    $('#routine-go').textContent = s ? 'Guardar cambios' : 'Crear rutina';
+    $('#tpl-desc').textContent = t ? `${t.agent} — ${t.description}` : '';
     if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
     drawRoutineServers();
     fillWhen((s ?? t)?.spec);
   };
-  editRoutine = (id) => openRoutineDialog(() => { rf.dataset.edit = id; syncTpl(); });
+  const fillRoutine = (s) => { // lo que ya tiene la rutina, para cambiar solo lo que quieras
+    rf.template.value = '';
+    rf.elements.rname.value = s.name;
+    rf.description.value = s.description;
+    const names = [...new Set([...state.agents.map((a) => a.name), s.agent])];
+    rf.elements.agent.replaceChildren(...names.map((n) => el('option', { value: n, textContent: n })));
+    rf.elements.agent.value = s.agent;
+    const value = s.project ?? '';
+    const first = value.split('+')[0];
+    let opt = [...rf.project.options].find((o) => (o.dataset.one ?? o.value) === (value.startsWith('srv:') ? first : value));
+    if (!opt) { opt = el('option', { value, textContent: value }); rf.project.append(opt); } // una carpeta que ya no está en la lista se conserva
+    if (value.startsWith('srv:')) { opt.dataset.one = first; opt.value = value; }
+    opt.selected = true;
+  };
+  editRoutine = (id) => openRoutineDialog(() => {
+    rf.dataset.edit = id;
+    const s = state.schedules.find((x) => x.id === id);
+    if (s) fillRoutine(s);
+    syncTpl();
+  });
   rf.template.onchange = syncTpl;
   $('#when').addEventListener('input', syncWhen);
   rf.addEventListener('reset', () => { delete rf.dataset.edit; }); // al cerrar (o reabrir) deja de editarse esa rutina
@@ -1705,7 +1727,7 @@ function renderRoutines() {
     now.onclick = guard(async () => { await post(`/api/schedules/${s.id}/run`); toast('Rutina lanzada', false); });
     const del = el('button', { className: 'danger', textContent: 'Borrar' });
     del.onclick = guard(async () => { if (await confirmDialog('Borrar rutina', s.name)) { await api(`/api/schedules/${s.id}`, { method: 'DELETE' }); await refreshState(); } });
-    const when = el('button', { textContent: 'Horario', title: 'Cambiar cuándo se ejecuta' });
+    const when = el('button', { textContent: '✏ Editar', title: 'Cambiar qué hace, dónde y cuándo' });
     when.onclick = () => editRoutine(s.id);
     row.append(info, el('div', { className: 'btns' }, when, toggle, now, del));
     if (!s.enabled) row.classList.add('off');

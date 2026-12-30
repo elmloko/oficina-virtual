@@ -486,7 +486,7 @@ export function openDb(file = config.dbFile) {
     updateSchedule(id, patch) {
       const sets = [];
       const vals = [];
-      for (const k of ['name', 'enabled', 'last_run']) {
+      for (const k of ['name', 'enabled', 'last_run', 'project', 'agent', 'title', 'description']) {
         if (k in patch) { sets.push(`${k} = ?`); vals.push(k === 'enabled' ? (patch[k] ? 1 : 0) : patch[k]); }
       }
       if ('spec' in patch) { sets.push('spec = ?'); vals.push(JSON.stringify(patch.spec)); }

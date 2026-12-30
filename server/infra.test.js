@@ -347,6 +347,21 @@ test('rutina sobre servidores: entra solo a leer, aunque el servidor tenga «Per
   assert.equal((await call('PUT', '/api/servers', { servers: [] })).status, 200);
 });
 
+test('editar una rutina: texto, nombre, dónde y agente; lo que no vale no se guarda', async () => {
+  const [a, b] = listAgents().map((x) => x.name);
+  await call('PUT', '/api/servers', { servers: [{ name: 'edi', host: '10.6.0.1', env: 'dev' }] });
+  const s = (await call('POST', '/api/schedules', { name: 'Mira el disco', title: 'Mira el disco', description: 'Mira el disco', agent: a, spec: { type: 'daily', time: '03:00' } })).body;
+  const url = `/api/schedules/${s.id}`;
+  const r = await call('PATCH', url, { description: 'Revisa la memoria', project: 'srv:edi', agent: b ?? a, spec: { type: 'daily', time: '04:00' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.description, r.body.project, r.body.agent, r.body.spec.time], ['Revisa la memoria', 'srv:edi', b ?? a, '04:00']);
+  assert.equal(r.body.name, r.body.title);
+  for (const bad of [{ project: 'srv:nada' }, { description: '  ' }, { agent: 'no-existe' }]) assert.equal((await call('PATCH', url, bad)).status, 400);
+  assert.equal((await call('PATCH', url, { project: '' })).body.project, null);
+  await call('DELETE', url);
+  await call('PUT', '/api/servers', { servers: [] });
+});
+
 test('probar conexión: corre solo un comando fijo de lectura y dice si conectó', async () => {
   await call('PUT', '/api/servers', { servers: [{ name: 'ping web', host: '10.4.0.1', env: 'prod' }] });
   sshCalls.length = 0;
