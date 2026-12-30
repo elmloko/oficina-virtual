@@ -644,7 +644,10 @@ function card(t) {
   if (asked.length) meta.append(el('span', { className: 'tag collab', textContent: `🤝 esperando a ${asked.map((l) => l.to).join(', ')}` }));
   if (t.chain?.length) meta.append(el('span', { textContent: `revisan: ${t.chain.join(', ')}` }));
   if (t.depends_on?.length) meta.append(el('span', { textContent: `espera ${t.depends_on.map((d) => '#' + d).join(' ')}` }));
-  c.append(el('div', { className: 't', textContent: `#${t.id} ${t.title}` }), meta);
+  // De un vistazo: lo que lanzó una rutina sola o lo que pediste tú
+  if (t.schedule_id) c.classList.add('routine');
+  const kindTag = el('span', { className: `kind${t.schedule_id ? ' routine' : ''}`, textContent: t.schedule_id ? '⏱ Rutina' : '🎯 Misión', title: t.schedule_id ? 'La lanzó una rutina programada' : 'La creaste tú' });
+  c.append(kindTag, el('div', { className: 't', textContent: `#${t.id} ${t.title}` }), meta);
   c.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', String(t.id)));
   c.addEventListener('click', () => openDrawer(t.id, 'board'));
   c.addEventListener('keydown', (e) => { if (e.key === 'Enter') openDrawer(t.id, 'board'); });
@@ -3231,7 +3234,7 @@ function attnCard({ kind, task: t }) {
     head.append(cb);
   }
   head.append(el('strong', { textContent: `#${t.id} ${t.title}` }));
-  const meta = el('div', { className: 'attn-meta', textContent: [t.kind === 'objective' ? coordName(t) : t.agent, t.project || 'sin proyecto', t.engine, since(t.finished_at ?? t.updated_at), t.review_of && `revisión de #${t.review_of}`, t.change_state === 'pending' && '✎ cambios por aplicar'].filter(Boolean).join(' · ') });
+  const meta = el('div', { className: 'attn-meta', textContent: [t.schedule_id && '⏱ Rutina', t.kind === 'objective' ? coordName(t) : t.agent, t.project || 'sin proyecto', t.engine, since(t.finished_at ?? t.updated_at), t.review_of && `revisión de #${t.review_of}`, t.change_state === 'pending' && '✎ cambios por aplicar'].filter(Boolean).join(' · ') });
   const pending = kind === 'plan' ? children(t.id).filter((k) => ['backlog', 'failed'].includes(k.status)).length : 0;
   const text = kind === 'failed' ? (t.error || 'Falló sin detalle') : kind === 'plan' ? `${pending} paso(s) pendientes de lanzar` : (t.result || '');
   const body = text ? el('div', { className: `attn-body${kind === 'failed' ? ' err' : ''}`, textContent: text.length > 1500 ? text.slice(-1500) : text }) : null; // de una pregunta importa el final

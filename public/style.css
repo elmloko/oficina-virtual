@@ -1065,3 +1065,7 @@ html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-na
 #drawer .d-right.no-result { grid-template-rows: auto minmax(0, 1fr) auto; }
 #drawer .d-right.no-log.no-result { grid-template-rows: auto auto; align-content: start; }
 #drawer .d-right.no-log #d-log, #drawer .d-right.no-result #d-result { display: none; }
+/* Tablero: misión o rutina */
+.card .kind { display: inline-block; margin-bottom: 4px; padding: 0 6px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); }
+.card .kind.routine { color: #10131f; background: var(--violet); border-color: var(--violet); font-weight: 700; }
+.card.routine { border-left: 6px solid var(--violet); }
