@@ -1057,3 +1057,11 @@ html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-na
 .folder-links { display: flex; justify-content: space-between; gap: 8px; }
 .folder-add { display: flex; gap: 6px; }
 .folder-add input { flex: 1; min-width: 0; text-transform: none; letter-spacing: 0; }
+/* «Registro» y «Resultado» plegables */
+#d-log-toggle, #d-result-toggle { border: 0; background: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; box-shadow: none; }
+#d-log-toggle::before, #d-result-toggle::before { content: '▾ '; }
+#d-log-toggle[aria-expanded="false"]::before, #d-result-toggle[aria-expanded="false"]::before { content: '▸ '; }
+#drawer .d-right.no-log { grid-template-rows: auto auto minmax(0, 1fr); }
+#drawer .d-right.no-result { grid-template-rows: auto minmax(0, 1fr) auto; }
+#drawer .d-right.no-log.no-result { grid-template-rows: auto auto; align-content: start; }
+#drawer .d-right.no-log #d-log, #drawer .d-right.no-result #d-result { display: none; }

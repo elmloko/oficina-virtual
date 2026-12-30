@@ -701,6 +701,23 @@ function setupDrawerSize() {
     try { localStorage.setItem(DRAWER_KEY, full ? '1' : '0'); } catch { /* sin almacenamiento */ }
   };
 }
+/** Los títulos «Registro» y «Resultado» pliegan su recuadro (el otro ocupa su sitio) y se recuerda. */
+function setupFold(box, key, cls) {
+  const button = $(`#${box}-toggle`);
+  const paint = (hidden) => {
+    button.closest('.d-right').classList.toggle(cls, hidden);
+    button.setAttribute('aria-expanded', String(!hidden));
+  };
+  let hidden = false;
+  try { hidden = localStorage.getItem(key) === '1'; } catch { /* sin almacenamiento */ }
+  paint(hidden);
+  button.onclick = () => {
+    hidden = !hidden;
+    paint(hidden);
+    if (!hidden && box === 'd-log') $('#d-log').scrollTop = $('#d-log').scrollHeight;
+    try { localStorage.setItem(key, hidden ? '1' : '0'); } catch { /* vale solo esta sesión */ }
+  };
+}
 function logLine(ev) { appendLine($('#d-log'), ev, state.tasks.get(state.open)); }
 
 function drawer(t) {
@@ -1499,6 +1516,8 @@ function setupForms() {
   setupServers();
   setupApprovals();
   setupDrawerSize();
+  setupFold('d-log', 'oficina.hidelog', 'no-log');
+  setupFold('d-result', 'oficina.hideresult', 'no-result');
   openRoutineDialog = wireDialog('#routine-dialog', '#routine-form', async (f) => {
     const { spec, error } = whenSpec(f);
     if (error) throw new Error(error);
