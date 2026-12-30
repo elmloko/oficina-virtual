@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, mkdir, copyFile } from 'node:fs/promises';
 import { existsSync, createReadStream } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -44,7 +44,7 @@ import { createMeetings, MAX_AUDIO_BYTES } from './meetings.js';
 import { KINDS } from './meeting-notes.js';
 import { createVoiceModels } from './voice-models.js';
 import { createAudioStore } from './meeting-audio.js';
-import { checkUpload, saveFile, readStored, removeFile, removeTaskDir, fileFor, isImage, extOf, MAX_FILE_BYTES, MAX_FILES_PER_TASK, MAX_TOTAL_BYTES } from './attachments.js';
+import { checkUpload, saveFile, readStored, removeFile, removeTaskDir, fileFor, isImage, extOf, MAX_FILE_BYTES, MAX_FILES_PER_TASK, MAX_TOTAL_BYTES, dirFor } from './attachments.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const MANUAL_STATUSES = new Set(['backlog', 'review', 'done']); // el resto lo mueve el runner
@@ -980,6 +980,24 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
       runner.log(task.id, 'info', `🔑 Guardé ${secretName} en tus secretos (${value.length} caracteres). El agente solo ve ${placeholder(secretName)}.`);
       broadcast({ type: 'vault' });
       return send(res, 200, { ok: true, code: 0, stdout: '', stderr: '', note: `Guardado como ${placeholder(secretName)} (${value.length} caracteres). Úsalo así en tus comandos; nunca verás el valor.` });
+    }
+    // Duplicar el chat: copia la conversación y sus adjuntos; la original queda como está.
+    if ((r = m(/^\/api\/tasks\/(\d+)\/fork$/)) && method === 'POST') {
+      const task = db.getTask(Number(r[1]));
+      if (!task) return send(res, 404, { error: 'No existe' });
+      if (task.kind === 'objective') return send(res, 400, { error: 'Una misión en equipo no se puede duplicar' });
+      if (['queued', 'running'].includes(task.status)) return send(res, 409, { error: 'Espera a que termine de responder para duplicarlo' });
+      const copy = db.forkTask(task.id);
+      for (const att of db.attachments(task.id)) {
+        const added = db.addAttachment(copy.id, att.name, att.mime, att.size);
+        try {
+          await mkdir(dirFor(config.attachmentsDir, copy.id), { recursive: true });
+          await copyFile(fileFor(config.attachmentsDir, att), fileFor(config.attachmentsDir, added));
+        } catch { db.deleteAttachment(added.id); }
+      }
+      db.audit('task.fork', copy.id, `copia de #${task.id}`);
+      emit(copy.id);
+      return send(res, 201, copy);
     }
     // «Permitir todo» en esta misión: deja de preguntar (y aprueba lo que estaba esperando). Se apaga solo cuando termina la misión.
     if ((r = m(/^\/api\/tasks\/(\d+)\/allow-all$/)) && method === 'POST') {

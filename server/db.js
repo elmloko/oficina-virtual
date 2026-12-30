@@ -172,6 +172,7 @@ export function openDb(file = config.dbFile) {
   addColumnIfMissing(db, 'tasks', 'recipe', 'TEXT'); // modo de trabajo que actúa (fix, laravel, srv_pull…): «mode» guarda su permiso
   addColumnIfMissing(db, 'tasks', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`); // modo de la oficina al que pertenece: sistemas | marketing
   addColumnIfMissing(db, 'schedules', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`);
+  addColumnIfMissing(db, 'tasks', 'forked_from', 'INTEGER'); // copia de un chat: de qué misión salió
   addColumnIfMissing(db, 'tasks', 'reply_text', 'TEXT'); // respuesta del usuario en vuelo (o cancelada, lista para editar)
 
   db.exec("UPDATE approvals SET status='expired', decided_at=datetime('now') WHERE status='pending'"); // al reiniciar nadie sigue esperando
@@ -314,6 +315,19 @@ export function openDb(file = config.dbFile) {
       return n;
     },
     addEvent: (id, kind, text) => q.addEvent.get(id, kind, String(text).slice(0, 20000)),
+    /** Otra misión con la misma conversación, para seguir por otro camino sin tocar la original. */
+    forkTask(id) {
+      const src = q.get.get(id);
+      const base = `${src.title.replace(/ \(copia( \d+)?\)$/, '')} (copia`;
+      let title = `${base})`;
+      for (let i = 2; db.prepare('SELECT 1 FROM tasks WHERE title = ? AND deleted_at IS NULL').get(title); i++) title = `${base} ${i})`;
+      const row = db.prepare(`INSERT INTO tasks (title, description, project, agent, engine, mode, recipe, model, used_model, chain, space, result, workdir, created_at, finished_at, status, forked_from)
+        SELECT ?, description, project, agent, engine, mode, recipe, model, used_model, chain, space, result, workdir, created_at, finished_at,
+               CASE WHEN result IS NULL OR result = '' THEN 'backlog' ELSE 'review' END, id FROM tasks WHERE id = ? RETURNING id`).get(title, id);
+      const cols = db.prepare('PRAGMA table_info(events)').all().map((c) => c.name).filter((c) => c !== 'id' && c !== 'task_id').join(', ');
+      db.prepare(`INSERT INTO events (task_id, ${cols}) SELECT ?, ${cols} FROM events WHERE task_id = ? ORDER BY id`).run(row.id, id);
+      return parseTask(q.get.get(row.id));
+    },
     /** Actualiza solo columnas conocidas; evita SQL dinámico con claves externas. */
     updateTask(id, patch) {
       const keys = Object.keys(patch).filter((k) => TASK_COLUMNS.includes(k));

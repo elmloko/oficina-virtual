@@ -854,3 +854,18 @@ test('rutinas: varios horarios al día, cada uno se dispara una vez', async () =
   assert.equal(nextRun(s(day(8)), day(9)).getHours(), 13);
   assert.equal(nextRun(s(day(18)), day(19)).getDate(), 11);
 });
+
+test('duplicar chat: copia la conversación y deja la original igual', async () => {
+  const { openDb } = await import('./db.js');
+  const db = openDb(':memory:');
+  const a = db.createTask({ title: 'Ver discos', description: 'mira', agent: 'backend' });
+  db.addEvent(a.id, 'answer', 'uno');
+  db.addEvent(a.id, 'user', 'sigue');
+  db.updateTask(a.id, { status: 'done', result: 'dos' });
+  const b = db.forkTask(a.id);
+  assert.deepEqual([b.title, b.forked_from, b.result, b.status], ['Ver discos (copia)', a.id, 'dos', 'review']);
+  assert.deepEqual(db.events(b.id).map((e) => [e.kind, e.text]), [['answer', 'uno'], ['user', 'sigue']]);
+  db.addEvent(b.id, 'user', 'otro camino');
+  assert.equal(db.events(a.id).length, 2);
+  assert.equal(db.forkTask(b.id).title, 'Ver discos (copia 2)');
+});

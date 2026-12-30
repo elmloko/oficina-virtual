@@ -638,6 +638,7 @@ function card(t) {
   if (MODE_TAG[kind]) meta.append(el('span', { className: 'tag', textContent: MODE_TAG[kind], title: MODE_ES[kind] }));
   if (kids.length) meta.append(el('span', { textContent: `pasos ${kids.filter((k) => ['review', 'done'].includes(k.status)).length}/${kids.length}` }));
   if (t.parent_id) meta.append(el('span', { textContent: `↳ #${t.parent_id}` }));
+  if (t.forked_from) meta.append(el('span', { className: 'tag', textContent: `⧉ copia de #${t.forked_from}` }));
   if (t.review_of) meta.append(el('span', { textContent: `revisa #${t.review_of}` }));
   if (t.consult_of) meta.append(el('span', { className: 'tag collab', textContent: `🤝 consulta de #${t.consult_of}` }));
   const asked = activeLinks(state.tasks).filter((l) => l.parentId === t.id);
@@ -775,7 +776,7 @@ function drawer(t) {
   $('#d-rename').onclick = () => renameTask(t.id);
   const deps = t.depends_on?.length ? ` · depende de ${t.depends_on.map((d) => '#' + d).join(', ')}` : '';
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
-  $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
+  $('#d-meta').textContent = `${t.forked_from ? `⧉ copia de #${t.forked_from} · ` : ''}${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
   renderHistory($('#d-result'), t);
   $('#d-result-when').textContent = t.result && t.finished_at ? ` · ${fmtStamp(t.finished_at)}` : '';
   renderIfChanged($('#d-files'), [t.id, t.status, t.finished_at, filesRev], () => [filesUi.block(t)]);
@@ -829,6 +830,16 @@ function drawer(t) {
   const pdfBtn = el('button', { textContent: '⭳ PDF', title: 'Abrir versión imprimible (Guardar como PDF)' });
   pdfBtn.onclick = guard(async () => printPdf(await exportMd(), `Misión #${t.id} ${t.title}`));
   act.append(mdBtn, pdfBtn);
+  if (!isObj) {
+    const fork = el('button', { textContent: '⧉ Duplicar chat', disabled: busy, title: 'Crea una copia con toda la conversación para seguir por otro lado; este se queda como está' });
+    fork.onclick = guard(async () => {
+      const copy = await post(`/api/tasks/${t.id}/fork`);
+      await refreshState();
+      await openDrawer(copy.id, state.openFrom);
+      toast(`Ahora estás en la copia #${copy.id}. La #${t.id} sigue igual.`, false);
+    });
+    act.append(fork);
+  }
   const del = el('button', { className: 'danger', textContent: 'Eliminar' });
   del.onclick = guard(async () => {
     const days = state.trash?.days ?? 30;
