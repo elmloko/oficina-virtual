@@ -721,6 +721,51 @@ function setupFold(box, key, cls) {
     try { localStorage.setItem(key, hidden ? '1' : '0'); } catch { /* vale solo esta sesión */ }
   };
 }
+/**
+ * «Resultado» no se pisa al seguir conversando: cada respuesta queda con lo que pediste y cuándo (lo nuevo arriba).
+ * Las respuestas anteriores salen de la propia conversación guardada en la misión.
+ */
+async function renderHistory(node, t) {
+  const key = `${t.id}|${t.status}|${t.updated_at}|${t.result?.length ?? 0}`;
+  if (node.dataset.key === key) return;
+  node.dataset.key = key;
+  let events;
+  try { events = await api(`/api/tasks/${t.id}/events`); } catch { delete node.dataset.key; return; }
+  if (state.open !== t.id || node.dataset.key !== key) return; // ya se abrió otra cosa
+  const turns = [];
+  let ask = { text: t.description?.trim() || t.title, ts: t.created_at };
+  let last = null;
+  for (const ev of events) {
+    if (ev.kind === 'answer') { turns.push({ ask, text: ev.text }); last = ev.text; ask = null; }
+    if (ev.kind === 'user') ask = { text: ev.text, ts: ev.ts };
+  }
+  if (!turns.length) { // una sola respuesta: se ve como siempre
+    if (node.dataset.history) { node.replaceChildren(); delete node.dataset.history; delete node.dataset.src; }
+    return renderResult(node, t.result);
+  }
+  if (t.result && t.result !== last) turns.push({ ask, text: t.result });
+  else if (ask) turns.push({ ask, text: ['queued', 'running'].includes(t.status) ? '⏳ Trabajando en esto…' : 'Sin respuesta nueva.' });
+  const same = node.dataset.history === String(t.id);
+  const open = new Map([...node.querySelectorAll(':scope > details')].map((d) => [d.dataset.turn, d.open]));
+  const isNew = !same || Number(node.dataset.turns) !== turns.length;
+  node.dataset.history = String(t.id);
+  node.dataset.turns = String(turns.length);
+  delete node.dataset.src;
+  node.classList.remove('md');
+  const items = turns.map((turn, i) => {
+    const latest = i === turns.length - 1;
+    const asked = (turn.ask?.text ?? 'el agente siguió trabajando').replace(/\s+/g, ' ');
+    const head = el('summary', {},
+      el('b', { textContent: latest ? 'Última' : `#${i + 1}` }),
+      turn.ask?.ts ? el('time', { textContent: fmtStamp(turn.ask.ts) }) : '',
+      el('span', { textContent: asked.length > 110 ? `${asked.slice(0, 110)}…` : asked, title: turn.ask?.text ?? '' }));
+    const d = el('details', { className: 'turn', open: isNew ? latest : open.get(String(i)) ?? latest }, head, renderResult(el('div'), turn.text));
+    d.dataset.turn = String(i);
+    return d;
+  });
+  node.replaceChildren(...items.reverse());
+  if (isNew) node.scrollTop = 0;
+}
 function logLine(ev) { appendLine($('#d-log'), ev, state.tasks.get(state.open)); }
 
 function drawer(t) {
@@ -731,7 +776,7 @@ function drawer(t) {
   const deps = t.depends_on?.length ? ` · depende de ${t.depends_on.map((d) => '#' + d).join(', ')}` : '';
   $('#d-meta').title = t.workdir ? `Carpeta: ${t.workdir}` : '';
   $('#d-meta').textContent = `${t.kind === 'objective' ? coordName(t) : t.agent} · ${t.project || 'sin proyecto'} · ${t.engine}${t.used_model || t.model ? ':' + (t.used_model || t.model) : ''}/${MODE_ES[t.recipe || t.mode] ?? t.mode} · ${STATUS_ES[t.status] ?? t.status}${deps}${t.error ? ' · ' + t.error : ''}`;
-  renderResult($('#d-result'), t.result);
+  renderHistory($('#d-result'), t);
   $('#d-result-when').textContent = t.result && t.finished_at ? ` · ${fmtStamp(t.finished_at)}` : '';
   renderIfChanged($('#d-files'), [t.id, t.status, t.finished_at, filesRev], () => [filesUi.block(t)]);
   $('#d-instr').replaceChildren(...instructionBlocks(t));

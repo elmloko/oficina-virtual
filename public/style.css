@@ -1077,3 +1077,10 @@ html[data-space="marketing"] #card-servers, html[data-space="marketing"] .set-na
 .time-row input { flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
 #add-time { justify-self: start; text-transform: none; letter-spacing: 0; font-size: 12px; }
 #when .grid2 { align-items: start; }
+/* Historial de respuestas en «Resultado» */
+#d-result .turn { border-bottom: 2px solid var(--line); padding: 4px 0; }
+#d-result .turn summary { cursor: pointer; display: list-item; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#d-result .turn summary b { color: var(--gold); margin-right: 8px; }
+#d-result .turn summary time { margin-right: 8px; font-size: 11px; }
+#d-result .turn summary span { color: var(--text); }
+#d-result .turn > div { padding: 6px 0 4px; }
