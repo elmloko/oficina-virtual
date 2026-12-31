@@ -1392,6 +1392,50 @@ export function createApp({ db = openDb(), voiceModels, voiceWorkerFn, meetingsD
     }
 
     // --- rutinas ---
+    // Misión → rutina: lo mismo que hacía, ahora cada cierto tiempo. Sin estrenar va a la papelera; si ya trabajó, se queda con su resultado.
+    if ((r = m(/^\/api\/tasks\/(\d+)\/to-routine$/)) && method === 'POST') {
+      const task = db.getTask(Number(r[1]));
+      if (!task) return send(res, 404, { error: 'No existe' });
+      if (task.kind === 'objective') return send(res, 400, { error: 'Una misión en equipo no se puede convertir en rutina' });
+      if (task.parent_id || task.review_of || task.consult_of) return send(res, 400, { error: 'Los pasos, revisiones y consultas no se pueden convertir en rutina' });
+      if (['queued', 'running'].includes(task.status)) return send(res, 409, { error: 'Espera a que termine para convertirla en rutina' });
+      if (task.schedule_id && db.getSchedule(task.schedule_id)) return send(res, 409, { error: 'Esta misión ya es de una rutina' });
+      const body = await readJson(req);
+      const original = task.description.trim() || task.title; // sin descripción, el título es la instrucción
+      const description = 'description' in body ? guardSecrets(String(body.description)).text.trim() : original;
+      if (!description) return send(res, 400, { error: 'Cuéntame qué quieres que haga' });
+      const title = description === original ? task.title : titleFrom(description);
+      const { error, value } = scheduleFrom({ name: String(body.name ?? '').trim() || title, title, description, spec: body.spec, project: 'project' in body ? body.project : task.project, agent: body.agent ?? task.agent, engine: task.engine });
+      if (error) return send(res, 400, { error });
+      const s = db.createSchedule({ ...value, mode: task.recipe || task.mode, model: task.model, space: task.space, last_run: (now?.() ?? new Date()).toISOString() });
+      db.audit('schedule.create', task.id, `${s.name} (era la misión #${task.id})`);
+      const unused = task.status === 'backlog' && !task.started_at && !task.result && !db.events(task.id).some((e) => e.kind === 'user');
+      if (unused) {
+        db.trashTask(task.id);
+        db.audit('task.trash', task.id, task.title);
+        broadcast({ type: 'deleted', id: task.id });
+        broadcast({ type: 'trash' });
+      } else runner.log(task.id, 'info', `⏱ Convertida en la rutina «${s.name}»: esta misión se queda con su resultado.`);
+      return send(res, 201, { ...s, trashed: unused });
+    }
+    // Rutina → misión: queda en el Hangar para lanzarla cuando quieras y deja de repetirse.
+    if ((r = m(/^\/api\/schedules\/(\d+)\/to-mission$/)) && method === 'POST') {
+      const s = db.getSchedule(Number(r[1]));
+      if (!s) return send(res, 404, { error: 'No existe' });
+      const base = { title: s.title, description: s.description, project: s.project, agent: s.agent, engine: s.engine, model: s.model };
+      const srv = isServerRef(s.project);
+      const keeps = s.mode && (levelOf(s.mode) === 'infra') === srv; // su modo de antes, si todavía encaja con el sitio
+      let checked = validate({ ...base, mode: keeps ? s.mode : srv ? 'infra' : 'read' });
+      if (checked.error && keeps) checked = validate({ ...base, mode: srv ? 'infra' : 'read' });
+      if (checked.error) return send(res, 400, { error: checked.error }); // la rutina sigue intacta
+      const task = db.createTask({ ...checked.value, space: s.space });
+      db.deleteSchedule(s.id);
+      db.audit('task.create', task.id, `era la rutina «${s.name}»`);
+      db.audit('schedule.delete', task.id, `${s.name} (ahora es la misión #${task.id})`);
+      db.addEvent(task.id, 'info', `🎯 Antes era la rutina «${s.name}»`);
+      emit(task.id);
+      return send(res, 201, task);
+    }
     if (method === 'GET' && url.pathname === '/api/schedules') return send(res, 200, db.schedules());
     if (method === 'POST' && url.pathname === '/api/schedules') {
       let body = await readJson(req);

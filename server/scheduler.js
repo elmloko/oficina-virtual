@@ -2,6 +2,7 @@
 // Las rutinas desatendidas siempre corren en modo solo lectura (nunca editan sin que estés presente).
 // Sobre un servidor van en modo infraestructura para poder entrar, pero /api/infra/exec solo les deja leer.
 import { isServerRef } from './registry.js';
+import { levelOf } from './modes.js';
 
 /** Las horas del día de una rutina: una (`time`) o varias (`times`). */
 const timesOf = (spec) => spec.times ?? [spec.time];
@@ -48,12 +49,15 @@ export function nextRun(schedule, now = new Date()) {
   return null;
 }
 
+/** Modo con el que corre sola: el de la misión de la que salió si solo lee (revisar, resumir…); si no, solo lectura. */
+const runMode = (s) => (isServerRef(s.project) ? 'infra' : s.mode && levelOf(s.mode) === 'read' ? s.mode : 'read');
+
 export function createScheduler({ db, runner, emit, now = () => new Date(), logger: log = { info() {}, warn() {}, error() {} } }) {
   let timer = null;
 
   function runSchedule(s) {
     log.info(`Rutina «${s.name}» lanzada`);
-    const task = db.createTask({ title: s.title, description: s.description, project: s.project, agent: s.agent, engine: s.engine, mode: isServerRef(s.project) ? 'infra' : 'read', schedule_id: s.id, space: s.space });
+    const task = db.createTask({ title: s.title, description: s.description, project: s.project, agent: s.agent, engine: s.engine, model: s.model, mode: runMode(s), schedule_id: s.id, space: s.space });
     db.audit('schedule.run', task.id, `${s.name}`);
     emit(task.id);
     try { runner.enqueue(task.id); } catch (e) { db.addEvent(task.id, 'error', e.message); log.warn(`Rutina «${s.name}»: no se pudo encolar (${e.message})`); }

@@ -172,6 +172,8 @@ export function openDb(file = config.dbFile) {
   addColumnIfMissing(db, 'tasks', 'recipe', 'TEXT'); // modo de trabajo que actúa (fix, laravel, srv_pull…): «mode» guarda su permiso
   addColumnIfMissing(db, 'tasks', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`); // modo de la oficina al que pertenece: sistemas | marketing
   addColumnIfMissing(db, 'schedules', 'space', `TEXT NOT NULL DEFAULT '${DEFAULT_SPACE}'`);
+  addColumnIfMissing(db, 'schedules', 'mode', 'TEXT'); // rutina que era una misión: su modo y su modelo, para no perderlos al volver a misión
+  addColumnIfMissing(db, 'schedules', 'model', 'TEXT');
   addColumnIfMissing(db, 'tasks', 'forked_from', 'INTEGER'); // copia de un chat: de qué misión salió
   addColumnIfMissing(db, 'tasks', 'reply_text', 'TEXT'); // respuesta del usuario en vuelo (o cancelada, lista para editar)
 
@@ -492,9 +494,9 @@ export function openDb(file = config.dbFile) {
     schedules: () => q.schedules.all().map((s) => ({ ...s, spec: JSON.parse(s.spec), enabled: !!s.enabled })),
     getSchedule: (id) => { const s = q.schedule.get(id); return s ? { ...s, spec: JSON.parse(s.spec), enabled: !!s.enabled } : null; },
     createSchedule(s) {
-      const row = db.prepare(`INSERT INTO schedules (name, spec, project, agent, engine, title, description, last_run, space)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-        .get(s.name, JSON.stringify(s.spec), s.project ?? null, s.agent, s.engine ?? 'auto', s.title, s.description ?? '', s.last_run ?? new Date().toISOString(), s.space ?? this.spaces().active);
+      const row = db.prepare(`INSERT INTO schedules (name, spec, project, agent, engine, title, description, last_run, space, mode, model)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+        .get(s.name, JSON.stringify(s.spec), s.project ?? null, s.agent, s.engine ?? 'auto', s.title, s.description ?? '', s.last_run ?? new Date().toISOString(), s.space ?? this.spaces().active, s.mode ?? null, s.model ?? null);
       return this.getSchedule(row.id);
     },
     updateSchedule(id, patch) {

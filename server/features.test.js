@@ -472,6 +472,48 @@ test('API: rutinas desde plantilla, ejecutar ahora, pausar y borrar', async () =
   assert.equal((await call('GET', '/api/schedules')).body.length, 0);
 });
 
+test('API: convertir misión en rutina y rutina en misión', async () => {
+  const spec = { type: 'daily', time: '08:00' };
+  const create = async (body) => (await call('POST', '/api/tasks', { agent: 'backend', project: 'proj', ...body })).body;
+  // Sin estrenar: pasa a rutina y la misión va a la papelera
+  const t = await create({ title: 'Arreglar', description: 'Arregla el login', mode: 'fix', engine: 'claude', model: 'opus' });
+  assert.equal((await call('POST', `/api/tasks/${t.id}/to-routine`, {})).status, 400, 'falta cuándo');
+  assert.equal(app.db.getTask(t.id).deleted_at, null);
+  const s = (await call('POST', `/api/tasks/${t.id}/to-routine`, { spec })).body;
+  assert.deepEqual([s.name, s.description, s.agent, s.project, s.engine, s.model, s.mode, s.trashed, isDue(s)], ['Arreglar', 'Arregla el login', 'backend', 'proj', 'claude', 'opus', 'fix', true, false]);
+  assert.ok(app.db.getTask(t.id).deleted_at);
+  // Al correr sola nunca edita, aunque la misión editara
+  const run = (await call('POST', `/api/schedules/${s.id}/run`)).body;
+  assert.deepEqual([run.mode, run.recipe, run.model], ['read', null, 'opus']);
+  await waitFor(() => app.db.getTask(run.id).status === 'review');
+  assert.equal((await call('POST', `/api/tasks/${run.id}/to-routine`, { spec })).status, 409, 'ya es de una rutina');
+  // De vuelta: recupera su modo, queda sin lanzar y la rutina desaparece
+  const back = await call('POST', `/api/schedules/${s.id}/to-mission`);
+  assert.deepEqual([back.status, back.body.title, back.body.mode, back.body.recipe, back.body.model, back.body.status, back.body.schedule_id], [201, 'Arreglar', 'edit', 'fix', 'opus', 'backlog', null]);
+  assert.equal(app.db.getSchedule(s.id), null);
+  assert.equal((await call('POST', `/api/schedules/${s.id}/to-mission`)).status, 404);
+  // Ya ejecutada: se queda en el tablero, y un modo que solo lee se respeta
+  const done = await create({ title: 'Revisar', mode: 'review' });
+  await call('POST', `/api/tasks/${done.id}/run`, {});
+  await waitFor(() => app.db.getTask(done.id).status === 'review');
+  const kept = (await call('POST', `/api/tasks/${done.id}/to-routine`, { spec, description: 'Quiero revisar los logs.', name: '' })).body;
+  assert.deepEqual([kept.trashed, kept.name, app.db.getTask(done.id).deleted_at], [false, 'Revisar los logs', null]);
+  const run2 = (await call('POST', `/api/schedules/${kept.id}/run`)).body;
+  assert.equal(run2.mode, 'review');
+  await waitFor(() => app.db.getTask(run2.id).status === 'review');
+  // Si no se puede crear la misión, la rutina no se pierde
+  app.db.updateSchedule(kept.id, { agent: 'fantasma' });
+  assert.equal((await call('POST', `/api/schedules/${kept.id}/to-mission`)).status, 400);
+  assert.ok(app.db.getSchedule(kept.id));
+  // Un servidor no admite el modo de antes ni al revés: usa el normal del sitio
+  app.db.updateSchedule(kept.id, { agent: 'backend' });
+  app.db.raw.prepare("UPDATE schedules SET mode = 'infra' WHERE id = ?").run(kept.id);
+  assert.equal((await call('POST', `/api/schedules/${kept.id}/to-mission`)).body.mode, 'read');
+  const obj = (await call('POST', '/api/objectives', { title: 'Meta', description: 'Meta' })).body;
+  assert.equal((await call('POST', `/api/tasks/${obj.id}/to-routine`, { spec })).status, 400);
+  await call('DELETE', `/api/tasks/${obj.id}`);
+});
+
 test('API: auditoría registra acciones relevantes', async () => {
   const log = (await call('GET', '/api/audit')).body;
   const actions = new Set(log.map((e) => e.action));

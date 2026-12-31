@@ -840,6 +840,16 @@ function drawer(t) {
     });
     act.append(fork);
   }
+  const routine = t.schedule_id ? state.schedules.find((s) => s.id === t.schedule_id) : null; // la lanzó una rutina que sigue existiendo
+  if (routine) {
+    const conv = el('button', { textContent: '🎯 Convertir en misión', title: `La rutina «${routine.name}» deja de repetirse y queda como misión en el Hangar` });
+    conv.onclick = guard(() => routineToMission(routine));
+    act.append(conv);
+  } else if (!isObj && !t.parent_id && !t.review_of && !t.consult_of) {
+    const conv = el('button', { textContent: '⏱ Convertir en rutina', disabled: busy, title: 'Que se repita sola: eliges cuándo' });
+    conv.onclick = () => taskToRoutine(t.id);
+    act.append(conv);
+  }
   const del = el('button', { className: 'danger', textContent: 'Eliminar' });
   del.onclick = guard(async () => {
     const days = state.trash?.days ?? 30;
@@ -1538,7 +1548,7 @@ function wireDialog(dialogSel, formSel, submit) {
   return (setup) => { if (used) f.reset(); used = true; f.querySelector('.form-error').textContent = ''; setup?.(f); d.showModal(); };
 }
 
-let openTaskDialog, openAgentTask, openTeamDialog, openRoutineDialog, editRoutine;
+let openTaskDialog, openAgentTask, openTeamDialog, openRoutineDialog, editRoutine, taskToRoutine;
 const newFiles = [];
 
 function setupForms() {
@@ -1581,8 +1591,17 @@ function setupForms() {
     const { spec, error } = whenSpec(f);
     if (error) throw new Error(error);
     const editing = Number(f.dataset.edit) || null;
+    const from = Number(f.dataset.from) || null; // misión que se convierte en rutina
     const body = f.template.value ? { template: f.template.value } : { description: f.description.value };
-    const changes = editing ? { name: f.elements.rname.value, agent: f.elements.agent.value, description: f.description.value, project: f.project.value, spec } : null;
+    const changes = editing || from ? { name: f.elements.rname.value, agent: f.elements.agent.value, description: f.description.value, project: f.project.value, spec } : null;
+    if (from) {
+      const s = await post(`/api/tasks/${from}/to-routine`, changes);
+      if (state.open === from) { state.open = null; state.openFrom = null; $('#drawer').hidden = true; }
+      await refreshState();
+      showView('routines');
+      toast(`Ahora es una rutina: ${describeSpec(s.spec)}. ${s.trashed ? 'La misión original está en la papelera.' : 'La misión original sigue en el Tablero con su resultado.'}`, false);
+      return;
+    }
     const s = editing ? await api(`/api/schedules/${editing}`, { method: 'PATCH', body: JSON.stringify(changes) }) : await post('/api/schedules', { ...body, project: f.project.value, spec });
     toast(`${editing ? 'Rutina guardada' : `Rutina creada para ${s.agent}`}: ${describeSpec(s.spec)}`, false);
     await refreshState();
@@ -1673,16 +1692,22 @@ function setupForms() {
     for (const c of rf.querySelectorAll('input[name=day]')) c.checked = w.days.includes(Number(c.value));
     syncWhen();
   };
+  /** Una misión vista como rutina, para rellenar el formulario al convertirla (sin horario: lo eliges tú). */
+  const asRoutine = (t) => (t ? { name: t.title, description: t.description?.trim() || t.title, project: t.project, agent: t.agent } : null);
   const syncTpl = () => { // la plantilla pone su texto y propone su horario, que puedes cambiar
-    const s = state.schedules.find((x) => x.id === Number(rf.dataset.edit));
+    const from = state.tasks.get(Number(rf.dataset.from));
+    const s = asRoutine(from) ?? state.schedules.find((x) => x.id === Number(rf.dataset.edit));
+    const lost = from ? [attsCache.get(from.id)?.length && 'los adjuntos', from.chain?.length && 'la revisión automática'].filter(Boolean) : [];
+    $('#convert-note').hidden = !from;
+    $('#convert-note').textContent = from ? `Elige cuándo se repite. Al correr sola, solo leerá: no cambiará nada.${lost.length ? ` No pasan a la rutina: ${lost.join(' ni ')}.` : ''}` : '';
     const t = s ? null : state.templates.find((x) => x.id === rf.template.value);
     $('#tpl-row').hidden = !!s;
     $('#edit-row').hidden = !s;
     rf.elements.rname.required = !!s;
     $('#own-row').hidden = !!t; $('#own-row small').hidden = !!s;
     rf.description.required = !t;
-    $('#routine-title').textContent = s ? 'Editar rutina' : 'Nueva rutina';
-    $('#routine-go').textContent = s ? 'Guardar cambios' : 'Crear rutina';
+    $('#routine-title').textContent = from ? `Convertir la misión #${from.id} en rutina` : s ? 'Editar rutina' : 'Nueva rutina';
+    $('#routine-go').textContent = from ? 'Convertir en rutina' : s ? 'Guardar cambios' : 'Crear rutina';
     $('#tpl-desc').textContent = t ? `${t.agent} — ${t.description}` : '';
     if (t?.defaultProject && !rf.project.value) rf.project.value = t.defaultProject;
     drawRoutineServers();
@@ -1708,9 +1733,14 @@ function setupForms() {
     if (s) fillRoutine(s);
     syncTpl();
   });
+  taskToRoutine = (id) => openRoutineDialog(() => {
+    rf.dataset.from = id;
+    fillRoutine(asRoutine(state.tasks.get(id)));
+    syncTpl();
+  });
   rf.template.onchange = syncTpl;
   $('#when').addEventListener('input', syncWhen);
-  rf.addEventListener('reset', () => { delete rf.dataset.edit; }); // al cerrar (o reabrir) deja de editarse esa rutina
+  rf.addEventListener('reset', () => { delete rf.dataset.edit; delete rf.dataset.from; }); // al cerrar (o reabrir) deja de editarse esa rutina
   // clic en el fondo cierra el modal (no el de confirmación, que exige elegir)
   for (const d of document.querySelectorAll('dialog:not(#confirm-dialog):not(#approval-dialog)')) {
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.close(); });
@@ -1809,6 +1839,16 @@ function renderTrash() {
 /** Lo elegido en «¿Cuándo?»: { spec } o { error }. */
 const whenSpec = (f) => specOf({ freq: f.freq.value, times: [...f.querySelectorAll('#times input')].map((x) => x.value), every: f.every.value, unit: f.unit.value, days: [...f.querySelectorAll('input[name=day]:checked')].map((x) => Number(x.value)) });
 
+/** Rutina → misión del Hangar: deja de repetirse y la lanzas cuando quieras. */
+async function routineToMission(s) {
+  if (!await confirmDialog('Convertir en misión', `«${s.name}» dejará de ejecutarse sola (${describeSpec(s.spec)}) y quedará en el Hangar para lanzarla cuando quieras. Sus ejecuciones anteriores se conservan.`)) return;
+  const t = await post(`/api/schedules/${s.id}/to-mission`);
+  await refreshState();
+  showView('board');
+  await openDrawer(t.id, 'board');
+  toast(`Ahora es la misión #${t.id}`, false);
+}
+
 function renderRoutines() {
   const box = $('#routines');
   box.replaceChildren();
@@ -1825,7 +1865,9 @@ function renderRoutines() {
     del.onclick = guard(async () => { if (await confirmDialog('Borrar rutina', s.name)) { await api(`/api/schedules/${s.id}`, { method: 'DELETE' }); await refreshState(); } });
     const when = el('button', { textContent: '✏ Editar', title: 'Cambiar qué hace, dónde y cuándo' });
     when.onclick = () => editRoutine(s.id);
-    row.append(info, el('div', { className: 'btns' }, when, toggle, now, del));
+    const conv = el('button', { textContent: '🎯 Convertir en misión', title: 'Deja de repetirse y queda en el Hangar' });
+    conv.onclick = guard(() => routineToMission(s));
+    row.append(info, el('div', { className: 'btns' }, when, toggle, now, conv, del));
     if (!s.enabled) row.classList.add('off');
     box.append(row);
   }
